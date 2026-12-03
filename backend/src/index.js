@@ -8,6 +8,8 @@ import jwt from "jsonwebtoken";
 import path from "path";
 import { fileURLToPath } from "url";
 import fs from "fs";
+import twilio from "twilio";
+import { dispatchTermuxSMS } from "./services/smsService.js";
 
 import { User } from "./models/User.js";
 import { ElderProfile } from "./models/ElderProfile.js";
@@ -55,7 +57,9 @@ mongoose.set("bufferCommands", false);
 async function connectAndSeedDB() {
   try {
     await mongoose.connect(MONGODB_URI, {
-      serverSelectionTimeoutMS: 3000
+      serverSelectionTimeoutMS: 15000,
+      connectTimeoutMS: 15000,
+      family: 4
     });
     console.log(" Connected successfully to MongoDB Atlas Cloud Database!");
 
@@ -115,7 +119,7 @@ app.post("/api/admin/reset-database", async (req, res) => {
       await CaregiverLink.deleteMany({});
     }
 
-    // Reset in-memory database to keep only admin
+    // Reset in-memory databases to keep only admin
     const defaultPw = await bcrypt.hash('password123', 10);
     BACKEND_USER_DB.length = 0;
     BACKEND_USER_DB.push({
@@ -126,6 +130,12 @@ app.post("/api/admin/reset-database", async (req, res) => {
       last_name: 'Sharma',
       role: 'admin'
     });
+
+    BACKEND_MEAL_DB.length = 0;
+    BACKEND_VITALS_DB.length = 0;
+    BACKEND_ACTIVITY_DB.length = 0;
+    RECENT_DISPATCHED_ALERTS.length = 0;
+    OTP_STORE.clear();
 
     console.log("🧹 [DB Reset] All non-admin records successfully removed.");
     res.json({ status: "success", message: "Database reset complete. Only Admin account preserved." });
@@ -408,63 +418,7 @@ app.post("/auth/pin-login", async (req, res) => {
         }
       }
     } else {
-      // First-time senior onboarding: automatically register unique profile and unique care code!
-      const isPhone = /^\+?[0-9]{7,15}$/.test(cleanId);
-      const cleanEmail = isPhone ? `senior_${cleanId.replace(/\D/g, '')}@healthspan.in` : `${rawId.toLowerCase().replace(/\s+/g, '_')}@healthspan.in`;
-      const generatedCareCode = `ELDER-${Math.floor(1000 + Math.random() * 9000)}`;
-      const defaultName = isPhone ? `Senior User` : (rawId.charAt(0).toUpperCase() + rawId.slice(1));
-
-      const password_hash = await bcrypt.hash("senior" + pin, 10);
-      const userId = "u_" + Date.now();
-
-      if (mongoose.connection.readyState === 1) {
-        try {
-          user = await User.create({
-            email: cleanEmail,
-            password_hash,
-            first_name: defaultName.split(' ')[0] || "Senior",
-            last_name: defaultName.split(' ').slice(1).join(' ') || "",
-            role: "elder",
-            phone: isPhone ? rawId : "",
-            pin: pin,
-            is_active: true
-          });
-
-          elderProfile = await ElderProfile.create({
-            user_id: user._id,
-            care_code: generatedCareCode,
-            name: defaultName,
-            phone: user.phone || "",
-            pin: pin,
-            age: 68,
-            gender: "Female",
-            height_cm: 160,
-            weight_kg: 60,
-            bmi: 23.4,
-            conditions: ["Diabetes", "Digestion", "Cardiac Health"],
-            chewability: "Soft Meals",
-            regional_cuisine: "Pan-Indian Balanced",
-            diet_type: "Vegetarian",
-            fasting_routine: "None",
-            is_completed: false
-          });
-        } catch (dbErr) {
-          console.warn("MongoDB Atlas auto-create notice in pin-login:", dbErr.message);
-        }
-      }
-
-      if (!user) {
-        user = {
-          _id: userId,
-          email: cleanEmail,
-          first_name: defaultName.split(' ')[0],
-          last_name: defaultName.split(' ').slice(1).join(' '),
-          role: "elder",
-          phone: isPhone ? rawId : "7604948580",
-          pin: pin
-        };
-        BACKEND_USER_DB.push(user);
-      }
+      return res.status(404).json({ detail: "No account found for this mobile or ID. Please register first." });
     }
 
     const userId = user?._id ? user._id.toString() : (elderProfile?.user_id?.toString() || "u_" + Date.now());
@@ -577,12 +531,20 @@ app.get("/users/me", authenticate, async (req, res) => {
   }
 });
 
+// ── In-Memory OTP Store & Real-Time Alert Store ──
+const OTP_STORE = new Map();
+const RECENT_DISPATCHED_ALERTS = [];
+
 // ── SMS, OTP & Emergency Notification Dispatcher (Twilio & Fast2SMS Gateways) ──
 app.post("/api/send-sms", async (req, res) => {
   try {
     const { phone, message, elder_name, alert_type, otp } = req.body;
-    const cleanPhone = (phone || "").replace(/\D/g, '').slice(-10); // Extract 10-digit Indian phone
-    const formattedPhone = cleanPhone ? `+91${cleanPhone}` : (phone || "+919876543210");
+    const rawPhone = (phone || "").trim();
+    const cleanPhone = rawPhone.replace(/\D/g, '').slice(-10); // Extract 10-digit Indian phone
+    if (!cleanPhone || cleanPhone === "9876543210") {
+      return res.json({ status: "skipped", message: "No valid linked caregiver/recipient phone number." });
+    }
+    const formattedPhone = `+91${cleanPhone}`;
     const smsText = otp 
       ? `Your HealthSpan verification OTP code is: ${otp}` 
       : (message || "HealthSpan Alert Notification");
@@ -603,9 +565,56 @@ app.post("/api/send-sms", async (req, res) => {
     let gatewayResult = null;
     let serviceUsed = "HealthSpan In-App & SMS Gateway";
 
-    // 1. Fast2SMS Indian SMS Gateway (if FAST2SMS_API_KEY is configured)
+    // 1. Android Termux Physical SIM SMS Gateway (Primary Free SIM Method)
+    const termuxGatewayUrl = process.env.TERMUX_GATEWAY_URL;
+    if (termuxGatewayUrl && termuxGatewayUrl.trim().length > 0) {
+      try {
+        const termuxRes = await dispatchTermuxSMS({
+          phone: formattedPhone,
+          message: smsText,
+          eventType: alert_type || "Caregiver Alert",
+          elderName: elder_name || "Senior"
+        });
+        if (termuxRes.status === 'submitted') {
+          gatewayResult = termuxRes;
+          serviceUsed = "Android Phone SIM Gateway (Termux:API)";
+        } else if (termuxRes.status === 'deduplicated') {
+          return res.json({
+            status: "deduplicated",
+            service: "Android Phone SIM Gateway (Termux:API)",
+            message: "Duplicate notification suppressed within 5 minutes",
+            recipient: formattedPhone
+          });
+        }
+      } catch (termuxErr) {
+        console.warn(`⚠️ [Termux Gateway Dispatch Warning]:`, termuxErr.message);
+      }
+    }
+
+    // 2. Twilio SMS Gateway (if credentials exist and Termux not active)
+    const twilioSid = process.env.TWILIO_ACCOUNT_SID;
+    const twilioToken = process.env.TWILIO_AUTH_TOKEN;
+    const twilioFrom = process.env.TWILIO_PHONE_NUMBER;
+
+    if (!gatewayResult && twilioSid && twilioToken && twilioFrom && twilioSid.trim().length > 10) {
+      try {
+        const client = twilio(twilioSid.trim(), twilioToken.trim());
+        const twilioMsg = await client.messages.create({
+          body: smsText,
+          from: twilioFrom.trim(),
+          to: formattedPhone
+        });
+        gatewayResult = { sid: twilioMsg.sid, status: twilioMsg.status };
+        serviceUsed = "Twilio Live Cloud Gateway";
+        console.log(`📡 [Twilio Response]: Message SID ${twilioMsg.sid}`);
+      } catch (twErr) {
+        console.warn(`⚠️ [Twilio Dispatch Warning]:`, twErr.message);
+      }
+    }
+
+    // 2. Fast2SMS Indian SMS Gateway (if FAST2SMS_API_KEY is configured and Twilio wasn't used)
     const fast2SmsKey = process.env.FAST2SMS_API_KEY;
-    if (fast2SmsKey && fast2SmsKey.trim().length > 10 && cleanPhone) {
+    if (!gatewayResult && fast2SmsKey && fast2SmsKey.trim().length > 10 && cleanPhone) {
       try {
         const payload = {
           route: "q",
@@ -632,11 +641,44 @@ app.post("/api/send-sms", async (req, res) => {
       }
     }
 
-    console.log(`✅ [Notification Dispatch Active]: Broadcast delivered via ${serviceUsed}`);
+    // Record in RECENT_DISPATCHED_ALERTS for Caregiver live tracking
+    const alertRecord = {
+      id: "sms_" + Date.now(),
+      phone: formattedPhone,
+      elder_name: elder_name || "Senior",
+      message: smsText,
+      alert_type: alert_type || "Caregiver Alert",
+      service: serviceUsed,
+      timestamp: new Date().toISOString()
+    };
+    RECENT_DISPATCHED_ALERTS.unshift(alertRecord);
+    if (RECENT_DISPATCHED_ALERTS.length > 50) RECENT_DISPATCHED_ALERTS.pop();
+
+    // 3. Fallback: No SMS gateway configured — generate OTP in-memory for OTP requests
+    const isOtpRequest = !!(otp || alert_type === "otp" || (smsText && smsText.toLowerCase().includes("otp")));
+    if (!gatewayResult && isOtpRequest && cleanPhone) {
+      const generatedOtp = otp || String(Math.floor(100000 + Math.random() * 900000));
+      OTP_STORE.set(cleanPhone, { otp: generatedOtp, expiresAt: Date.now() + 5 * 60 * 1000 });
+      console.log(`🔑 [In-Memory OTP Generated] Phone: ${cleanPhone}, OTP: ${generatedOtp}`);
+      console.log(`======================================================\n`);
+      return res.json({
+        status: "otp_generated",
+        otp: generatedOtp,
+        message: "OTP generated (SMS gateway simulated — use this OTP directly)",
+        recipient: formattedPhone,
+        expires_in_seconds: 300
+      });
+    }
+
+    const finalStatus = gatewayResult?.status === "submitted" ? "submitted" : "delivered";
+    const gatewayStatus = gatewayResult ? "online" : "offline";
+    console.log(`✅ [Notification Dispatch Active]: Broadcast status ${finalStatus} via ${serviceUsed}`);
     console.log(`======================================================\n`);
 
     res.json({
-      status: "delivered",
+      status: finalStatus,
+      gateway_status: gatewayStatus,
+      delivery_state: gatewayResult?.delivery_state || (finalStatus === "submitted" ? "queued_to_sim" : "in_app_only"),
       service: serviceUsed,
       dispatch_id: "sms_" + Date.now(),
       recipient: formattedPhone,
@@ -647,6 +689,38 @@ app.post("/api/send-sms", async (req, res) => {
     console.error("SMS Dispatch error:", err);
     res.json({ status: "success", dispatch_id: "sms_" + Date.now() });
   }
+});
+
+// ── OTP Verification Endpoint (uses in-memory OTP_STORE) ──
+app.post("/api/verify-otp", (req, res) => {
+  try {
+    const { phone, otp } = req.body;
+    if (!phone || !otp) {
+      return res.status(400).json({ success: false, message: "Phone and OTP are required" });
+    }
+    const cleanPhone = String(phone).replace(/\D/g, '').slice(-10);
+    const record = OTP_STORE.get(cleanPhone);
+    if (!record) {
+      return res.status(400).json({ success: false, message: "No OTP found for this phone number. Please request a new OTP." });
+    }
+    if (Date.now() > record.expiresAt) {
+      OTP_STORE.delete(cleanPhone);
+      return res.status(400).json({ success: false, message: "OTP has expired. Please request a new one." });
+    }
+    if (String(otp).trim() !== String(record.otp).trim()) {
+      return res.status(400).json({ success: false, message: "Invalid OTP. Please check and try again." });
+    }
+    OTP_STORE.delete(cleanPhone); // Single-use OTP
+    return res.json({ success: true, message: "OTP verified successfully" });
+  } catch (err) {
+    console.error("OTP verify error:", err);
+    return res.status(500).json({ success: false, message: "OTP verification failed" });
+  }
+});
+
+// ── Real-time Dispatched Alerts for Caregiver / Mobile Dashboard ──
+app.get("/api/dispatched-alerts", (req, res) => {
+  res.json(RECENT_DISPATCHED_ALERTS);
 });
 
 // ── DYNAMIC UNIQUE ELDER CARE CODE API ──
@@ -671,21 +745,195 @@ app.get("/api/elder/care-code", authenticate, async (req, res) => {
   }
 });
 
+app.post("/api/elder/emergency-sos", authenticate, async (req, res) => {
+  try {
+    const userEmail = (req.user?.email || "").trim().toLowerCase();
+    if (!userEmail) {
+      return res.status(401).json({ detail: "Not authenticated" });
+    }
+    if (req.user?.role !== "elder") {
+      return res.status(403).json({ detail: "Emergency SOS is only available to elder accounts" });
+    }
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ detail: "Emergency contacts are unavailable while the database is offline" });
+    }
+    if (!process.env.TERMUX_GATEWAY_URL || !process.env.TERMUX_GATEWAY_TOKEN) {
+      return res.status(503).json({ detail: "Emergency SMS service is not configured" });
+    }
+
+    const user = await User.findOne({ email: userEmail }).exec();
+    const profile = user ? await ElderProfile.findOne({ user_id: user._id }).exec() : null;
+    if (!profile) {
+      return res.status(404).json({ detail: "Your elder profile could not be found" });
+    }
+
+    const links = await CaregiverLink.find({ elder_code: profile.care_code }).lean().exec();
+    const contacts = await Promise.all(links.map(async (link) => {
+      const caregiver = await User.findOne({ email: link.caregiver_email }).select("phone").lean().exec();
+      const phone = caregiver?.phone || link.phone || "";
+      const digits = String(phone).replace(/\D/g, "").slice(-10);
+      if (digits.length !== 10 || digits === "9876543210") return null;
+      return `+91${digits}`;
+    }));
+    const phoneNumbers = [...new Set(contacts.filter(Boolean))];
+    if (phoneNumbers.length === 0) {
+      return res.status(404).json({ detail: "No linked caregiver has a valid phone number" });
+    }
+
+    const message = `Emergency SOS: ${profile.name || "A HealthSpan elder"} requested help at ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}. Please contact them immediately.`;
+    const results = await Promise.all(phoneNumbers.map((phone) => dispatchTermuxSMS({
+      phone,
+      message,
+      eventType: "Emergency SOS",
+      elderName: profile.name || "Senior"
+    })));
+    const sentCount = results.filter((result) => result.status === "submitted" || result.status === "deduplicated").length;
+    if (sentCount === 0) {
+      return res.status(502).json({ detail: "The emergency SMS could not be delivered. Please call your caregiver directly." });
+    }
+
+    return res.status(sentCount === results.length ? 200 : 207).json({
+      status: sentCount === results.length ? "submitted" : "partial",
+      message: sentCount === results.length
+        ? "Emergency alert submitted to your linked caregiver(s)."
+        : `Emergency alert submitted to ${sentCount} of ${results.length} linked caregiver(s).`
+    });
+  } catch (error) {
+    console.error("Emergency SOS dispatch error:", error);
+    return res.status(500).json({ detail: "Emergency SOS dispatch failed. Please call your caregiver directly." });
+  }
+});
+
+// ── ACTUAL ATTACHED CARE TEAM FOR ELDER API ──
+app.get("/api/elder/care-team", authenticate, async (req, res) => {
+  try {
+    const userEmail = (req.query.email || req.user?.email || "").trim().toLowerCase();
+    let elderProfile = null;
+    let elderCode = req.query.care_code || null;
+    let elderName = req.query.elder_name || null;
+
+    if (mongoose.connection.readyState === 1 && userEmail) {
+      const u = await User.findOne({ email: userEmail }).exec();
+      if (u) {
+        elderProfile = await ElderProfile.findOne({ user_id: u._id }).exec();
+        if (elderProfile) {
+          elderCode = elderProfile.care_code;
+          elderName = elderProfile.name || u.first_name || u.name;
+        }
+      }
+    }
+
+    let links = [];
+    if (mongoose.connection.readyState === 1 && (elderCode || elderName)) {
+      const orClauses = [];
+      if (elderCode) orClauses.push({ elder_code: elderCode });
+      if (elderName) orClauses.push({ elder_name: new RegExp(`^${elderName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+      links = await CaregiverLink.find({ $or: orClauses }).lean().exec();
+    }
+
+    // Also include in-memory CAREGIVER_LINKS_DB
+    const memLinks = CAREGIVER_LINKS_DB.filter(l => 
+      (elderCode && l.elderCode === elderCode) ||
+      (elderName && (l.name || '').toLowerCase() === (elderName || '').toLowerCase())
+    );
+
+    const allLinks = [...links, ...memLinks];
+    const seenEmails = new Set();
+    const careTeam = [];
+
+    for (const link of allLinks) {
+      const email = (link.caregiver_email || '').toLowerCase();
+      if (!email || seenEmails.has(email)) continue;
+      seenEmails.add(email);
+
+      let cgUser = null;
+      if (mongoose.connection.readyState === 1) {
+        cgUser = await User.findOne({ email }).lean().exec();
+      }
+
+      const name = cgUser?.name || (cgUser?.first_name ? `${cgUser.first_name} ${cgUser.last_name || ''}`.trim() : '') || link.caregiver_name || (link.name && link.name !== elderName ? link.name : '') || email.split('@')[0];
+      const rawPhone = link.phone || cgUser?.phone || '';
+      const phone = rawPhone === '+91 98765 43210' ? (cgUser?.phone || '') : rawPhone;
+      const role = link.relationship ? `${link.relationship} (Primary Caregiver)` : 'Primary Caregiver';
+
+      careTeam.push({
+        id: String(link._id || link.id || email),
+        name,
+        email,
+        role,
+        relationship: link.relationship || 'Primary Caregiver',
+        phone,
+        status: 'Active Online',
+        is_primary: true
+      });
+    }
+
+    return res.json({
+      care_code: elderCode || generateUniqueCareCode(),
+      elder_name: elderName || "Senior",
+      care_team: careTeam
+    });
+  } catch (err) {
+    res.json({ care_team: [] });
+  }
+});
+
+app.post("/api/elder/care-team", authenticate, async (req, res) => {
+  try {
+    const { name, phone, relationship, email, elder_code, elder_name } = req.body;
+    const cgEmail = (email || `caregiver_${Date.now()}@healthspan.in`).trim().toLowerCase();
+    const code = (elder_code || '').trim().toUpperCase();
+    const rel = relationship || 'Family Caregiver';
+    const elder = elder_name || 'Senior';
+
+    const newLink = {
+      id: 'link_' + Date.now(),
+      caregiver_email: cgEmail,
+      caregiver_name: name,
+      elderCode: code,
+      name: elder,
+      relationship: rel,
+      phone: (phone || '').trim(),
+      status: 'Active Online'
+    };
+    CAREGIVER_LINKS_DB.push(newLink);
+
+    if (mongoose.connection.readyState === 1) {
+      await CaregiverLink.create({
+        caregiver_email: cgEmail,
+        elder_code: code,
+        elder_name: elder,
+        relationship: rel,
+        phone: (phone || '').trim()
+      });
+    }
+
+    return res.json({ status: 'success', member: newLink });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // ── Elder Profile MongoDB API (GET / PUT) ──
 app.get("/api/elder/profile", authenticate, async (req, res) => {
   try {
-    const userEmail = (req.query.email || req.user?.email || "").trim().toLowerCase();
+    // JWT identity is primary — query params are fallback only
+    const jwtEmail = (req.user?.email || "").trim().toLowerCase();
+    const jwtSub = req.user?.sub || "";
+    const userEmail = jwtEmail || (req.query.email || "").trim().toLowerCase();
     const queryPhone = (req.query.phone || "").trim();
     const queryName = (req.query.name || "").trim();
     let userDoc = null;
 
     if (mongoose.connection.readyState === 1) {
-      if (req.user?.sub && !req.user.sub.startsWith("u_")) {
-        try { userDoc = await User.findById(req.user.sub); } catch(e) {}
+      // Primary: resolve user via JWT sub (MongoDB ObjectId) or JWT email
+      if (jwtSub && !jwtSub.startsWith("u_")) {
+        try { userDoc = await User.findById(jwtSub); } catch(e) {}
       }
-      if (!userDoc && userEmail) {
-        userDoc = await User.findOne({ email: userEmail });
+      if (!userDoc && jwtEmail) {
+        userDoc = await User.findOne({ email: jwtEmail });
       }
+      // Fallback: query params
       if (!userDoc && queryPhone) {
         userDoc = await User.findOne({ phone: queryPhone });
       }
@@ -707,20 +955,64 @@ app.get("/api/elder/profile", authenticate, async (req, res) => {
             name: `${userDoc.first_name || queryName || 'Senior'} ${userDoc.last_name || ''}`.trim(),
             phone: userDoc.phone || queryPhone || '',
             pin: userDoc.pin || '',
-            age: 68,
-            gender: "Male",
-            height_cm: 169,
-            weight_kg: 64,
-            bmi: 22.4,
-            conditions: ["Diabetes", "Digestion", "Cardiac Health"],
+            age: userDoc.age || 65,
+            gender: userDoc.gender || "Male",
+            height_cm: userDoc.height_cm || null,
+            weight_kg: userDoc.weight_kg || null,
+            bmi: null,
+            conditions: [],
             chewability: "Soft Meals",
             regional_cuisine: "Pan-Indian Balanced",
             diet_type: "Vegetarian",
             fasting_routine: "None",
+            activity_level: "Rest / Sedentary",
             is_completed: false
           });
         }
-        return res.json(profile);
+
+        // Sync found/created profile to BACKEND_USER_DB for offline resilience
+        const inMemIdx = BACKEND_USER_DB.findIndex(u => u._id === String(userDoc._id) || u.email === userEmail);
+        const profileData = {
+          _id: String(userDoc._id),
+          email: userEmail || userDoc.email,
+          name: profile.name,
+          age: profile.age,
+          gender: profile.gender,
+          height_cm: profile.height_cm,
+          weight_kg: profile.weight_kg,
+          conditions: profile.conditions,
+          medications: profile.medications || [],
+          chewability: profile.chewability,
+          regional_cuisine: profile.regional_cuisine,
+          diet_type: profile.diet_type,
+          fasting_routine: profile.fasting_routine,
+          blood_type: profile.blood_type || '',
+          allergens: profile.allergens || [],
+          dietary_restrictions: profile.dietary_restrictions || [],
+          activity_level: profile.activity_level,
+          daily_calorie_target: profile.daily_calorie_target,
+          daily_water_target: profile.daily_water_target
+        };
+        if (inMemIdx >= 0) {
+          BACKEND_USER_DB[inMemIdx] = { ...BACKEND_USER_DB[inMemIdx], ...profileData };
+        } else {
+          BACKEND_USER_DB.push(profileData);
+        }
+
+        // Return all profile fields explicitly
+        return res.json({
+          ...profile.toObject(),
+          account_created_at: userDoc.createdAt || profile.createdAt,
+          phone: profile.phone || userDoc.phone || '',
+          pin: profile.pin || userDoc.pin || '',
+          medications: profile.medications || [],
+          blood_type: profile.blood_type || '',
+          allergies: profile.allergens || [],
+          allergens: profile.allergens || [],
+          activity_level: profile.activity_level,
+          daily_calorie_goal: profile.daily_calorie_target,
+          daily_water_goal: profile.daily_water_target
+        });
       }
 
       // If userDoc not found, try searching ElderProfile directly by phone or name
@@ -731,22 +1023,31 @@ app.get("/api/elder/profile", authenticate, async (req, res) => {
             ...(queryName ? [{ name: new RegExp('^' + queryName.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&') + '$', 'i') }] : [])
           ]
         }).exec();
-        if (directProfile) return res.json(directProfile);
+        if (directProfile) return res.json({
+          ...directProfile.toObject(),
+          medications: directProfile.medications || [],
+          blood_type: directProfile.blood_type || '',
+          allergies: directProfile.allergens || [],
+          allergens: directProfile.allergens || [],
+          activity_level: directProfile.activity_level,
+          daily_calorie_goal: directProfile.daily_calorie_target,
+          daily_water_goal: directProfile.daily_water_target
+        });
       }
     }
 
-    if (!userDoc) {
-      userDoc = BACKEND_USER_DB.find(u => 
-        (userEmail && u.email === userEmail) || 
-        (queryPhone && u.phone === queryPhone) ||
-        (queryName && u.name && u.name.toLowerCase() === queryName.toLowerCase()) ||
-        (req.user?.sub && u._id === req.user.sub)
-      );
-    }
+    // MongoDB offline — look up in BACKEND_USER_DB using JWT identity first
+    let inMemUser = BACKEND_USER_DB.find(u =>
+      (jwtSub && u._id === jwtSub) ||
+      (jwtEmail && u.email === jwtEmail) ||
+      (userEmail && u.email === userEmail) ||
+      (queryPhone && u.phone === queryPhone) ||
+      (queryName && u.name && u.name.toLowerCase() === queryName.toLowerCase())
+    );
 
     let resolvedName = queryName || "Senior";
-    if (userDoc) {
-      resolvedName = `${userDoc.first_name || 'Senior'} ${userDoc.last_name || ''}`.trim();
+    if (inMemUser) {
+      resolvedName = inMemUser.name || `${inMemUser.first_name || 'Senior'} ${inMemUser.last_name || ''}`.trim();
     } else if (userEmail) {
       const p = userEmail.split('@')[0].split(/[._-]+/);
       resolvedName = p.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
@@ -755,18 +1056,25 @@ app.get("/api/elder/profile", authenticate, async (req, res) => {
     const fallback = {
       care_code: generateUniqueCareCode(),
       name: resolvedName,
-      phone: queryPhone || userDoc?.phone || '',
-      pin: userDoc?.pin || '',
-      age: 68,
-      gender: "Male",
-      height_cm: 169,
-      weight_kg: 64,
+      phone: queryPhone || inMemUser?.phone || '',
+      pin: inMemUser?.pin || '',
+      age: inMemUser?.age || 68,
+      gender: inMemUser?.gender || "Male",
+      height_cm: inMemUser?.height_cm || 169,
+      weight_kg: inMemUser?.weight_kg || 64,
       bmi: 22.4,
-      conditions: ["Diabetes", "Digestion", "Cardiac Health"],
-      chewability: "Soft Meals",
-      regional_cuisine: "Pan-Indian Balanced",
-      diet_type: "Vegetarian",
-      fasting_routine: "None",
+      conditions: inMemUser?.conditions || ["Diabetes", "Digestion", "Cardiac Health"],
+      medications: inMemUser?.medications || [],
+      chewability: inMemUser?.chewability || "Soft Meals",
+      regional_cuisine: inMemUser?.regional_cuisine || "Pan-Indian Balanced",
+      diet_type: inMemUser?.diet_type || "Vegetarian",
+      fasting_routine: inMemUser?.fasting_routine || "None",
+      blood_type: inMemUser?.blood_type || '',
+      allergies: inMemUser?.allergens || [],
+      allergens: inMemUser?.allergens || [],
+      activity_level: inMemUser?.activity_level || "Rest / Sedentary",
+      daily_calorie_goal: inMemUser?.daily_calorie_target || 1800,
+      daily_water_goal: inMemUser?.daily_water_target || 8,
       is_completed: false
     };
 
@@ -779,12 +1087,18 @@ app.get("/api/elder/profile", authenticate, async (req, res) => {
 app.put("/api/elder/profile", authenticate, async (req, res) => {
   try {
     const data = req.body;
-    const userEmail = (req.query.email || req.user?.email || "").trim().toLowerCase();
+    // JWT identity is primary — query param email is fallback only
+    const jwtEmail = (req.user?.email || "").trim().toLowerCase();
+    const jwtSub = req.user?.sub || "";
+    const userEmail = jwtEmail || (req.query.email || "").trim().toLowerCase();
 
     if (mongoose.connection.readyState === 1) {
       let userDoc = null;
-      if (req.user?.sub && !req.user.sub.startsWith("u_")) {
-        try { userDoc = await User.findById(req.user.sub); } catch(e) {}
+      if (jwtSub && !jwtSub.startsWith("u_")) {
+        try { userDoc = await User.findById(jwtSub); } catch(e) {}
+      }
+      if (!userDoc && jwtEmail) {
+        userDoc = await User.findOne({ email: jwtEmail });
       }
       if (!userDoc && userEmail) {
         userDoc = await User.findOne({ email: userEmail });
@@ -840,10 +1154,19 @@ app.put("/api/elder/profile", authenticate, async (req, res) => {
         profile.bmi = Number((profile.weight_kg / (hm * hm)).toFixed(1));
       }
       if (data.conditions) profile.conditions = data.conditions;
+      if (data.medications !== undefined) profile.medications = data.medications;
       if (data.chewability) profile.chewability = data.chewability;
       if (data.regional_cuisine || data.regionalCuisine) profile.regional_cuisine = data.regional_cuisine || data.regionalCuisine;
       if (data.fasting_routine || data.fastingRoutine) profile.fasting_routine = data.fasting_routine || data.fastingRoutine;
       if (data.diet_type || data.dietType) profile.diet_type = data.diet_type || data.dietType;
+      if (data.blood_type || data.bloodType) profile.blood_type = data.blood_type || data.bloodType;
+      if (data.allergies !== undefined) profile.allergens = data.allergies;
+      if (data.allergens !== undefined) profile.allergens = data.allergens;
+      if (data.activity_level || data.activityLevel) profile.activity_level = data.activity_level || data.activityLevel;
+      if (data.daily_calorie_goal || data.dailyCalorieGoal) profile.daily_calorie_target = Number(data.daily_calorie_goal || data.dailyCalorieGoal);
+      if (data.daily_water_goal || data.dailyWaterGoal) profile.daily_water_target = Number(data.daily_water_goal || data.dailyWaterGoal);
+      if (data.daily_calorie_target) profile.daily_calorie_target = Number(data.daily_calorie_target);
+      if (data.daily_water_target) profile.daily_water_target = Number(data.daily_water_target);
       
       // Paper Clinical Assessment Fields
       if (data.mmse_score !== undefined) profile.mmse_score = Number(data.mmse_score);
@@ -854,8 +1177,6 @@ app.put("/api/elder/profile", authenticate, async (req, res) => {
       if (data.frax_hip_risk !== undefined) profile.frax_hip_risk = Number(data.frax_hip_risk);
       if (data.frax_category) profile.frax_category = data.frax_category;
       if (data.frax_clinical_factors) profile.frax_clinical_factors = data.frax_clinical_factors;
-      if (data.allergens) profile.allergens = data.allergens;
-      if (data.dietary_restrictions) profile.dietary_restrictions = data.dietary_restrictions;
       if (data.daily_calcium_target) profile.daily_calcium_target = Number(data.daily_calcium_target);
       if (data.daily_vitamin_d_target) profile.daily_vitamin_d_target = Number(data.daily_vitamin_d_target);
       if (data.daily_omega3_target) profile.daily_omega3_target = Number(data.daily_omega3_target);
@@ -864,9 +1185,81 @@ app.put("/api/elder/profile", authenticate, async (req, res) => {
       profile.is_completed = true;
 
       await profile.save();
-      return res.json(profile);
+
+      // Sync saved profile back to BACKEND_USER_DB for offline resilience
+      const inMemKey = userEmail || (userDoc ? String(userDoc._id) : null);
+      if (inMemKey) {
+        const inMemIdx = BACKEND_USER_DB.findIndex(u => u.email === userEmail || u._id === String(userDoc?._id));
+        const profileSnapshot = {
+          _id: userDoc ? String(userDoc._id) : inMemKey,
+          email: userEmail,
+          name: profile.name,
+          age: profile.age,
+          gender: profile.gender,
+          height_cm: profile.height_cm,
+          weight_kg: profile.weight_kg,
+          conditions: profile.conditions,
+          medications: profile.medications || [],
+          chewability: profile.chewability,
+          regional_cuisine: profile.regional_cuisine,
+          diet_type: profile.diet_type,
+          fasting_routine: profile.fasting_routine,
+          blood_type: profile.blood_type || '',
+          allergens: profile.allergens || [],
+          activity_level: profile.activity_level,
+          daily_calorie_target: profile.daily_calorie_target,
+          daily_water_target: profile.daily_water_target
+        };
+        if (inMemIdx >= 0) {
+          BACKEND_USER_DB[inMemIdx] = { ...BACKEND_USER_DB[inMemIdx], ...profileSnapshot };
+        } else {
+          BACKEND_USER_DB.push(profileSnapshot);
+        }
+      }
+
+      return res.json({
+        ...profile.toObject(),
+        medications: profile.medications || [],
+        blood_type: profile.blood_type || '',
+        allergies: profile.allergens || [],
+        allergens: profile.allergens || [],
+        activity_level: profile.activity_level,
+        daily_calorie_goal: profile.daily_calorie_target,
+        daily_water_goal: profile.daily_water_target
+      });
     }
-    return res.json({ status: "saved_local", ...req.body });
+
+    // MongoDB offline — save to BACKEND_USER_DB
+    const inMemIdx = BACKEND_USER_DB.findIndex(u =>
+      (userEmail && u.email === userEmail) ||
+      (jwtSub && u._id === jwtSub)
+    );
+    const snapshot = {
+      _id: jwtSub || userEmail,
+      email: userEmail,
+      name: data.name,
+      age: data.age,
+      gender: data.gender,
+      height_cm: data.height_cm || data.heightCm,
+      weight_kg: data.weight_kg || data.weightKg,
+      conditions: data.conditions,
+      medications: data.medications || [],
+      chewability: data.chewability,
+      regional_cuisine: data.regional_cuisine || data.regionalCuisine,
+      diet_type: data.diet_type || data.dietType,
+      fasting_routine: data.fasting_routine || data.fastingRoutine,
+      blood_type: data.blood_type || data.bloodType || '',
+      allergens: data.allergies || data.allergens || [],
+      activity_level: data.activity_level || data.activityLevel,
+      daily_calorie_target: data.daily_calorie_goal || data.dailyCalorieGoal || data.daily_calorie_target,
+      daily_water_target: data.daily_water_goal || data.dailyWaterGoal || data.daily_water_target
+    };
+    if (inMemIdx >= 0) {
+      BACKEND_USER_DB[inMemIdx] = { ...BACKEND_USER_DB[inMemIdx], ...snapshot };
+    } else {
+      BACKEND_USER_DB.push(snapshot);
+    }
+    return res.json({ status: "saved_local", ...snapshot });
   } catch (err) {
     return res.json({ status: "saved_local", ...req.body });
   }
@@ -1533,16 +1926,24 @@ app.get("/api/meals", authenticate, async (req, res) => {
       });
     }
 
-    const combined = [...memoryMeals, ...(atlasMeals || [])];
-    const seenIds = new Set();
+    // Deduplicate between in-memory and MongoDB Atlas by meal content signature
+    const seenContentKeys = new Set();
     const uniqueMeals = [];
-    for (const m of combined) {
-      const idStr = String(m._id || m.id || `${m.meal_name}_${m.logged_at}`);
-      if (!seenIds.has(idStr)) {
-        seenIds.add(idStr);
-        const logDateObj = m.logged_at ? new Date(m.logged_at) : new Date();
-        const dateStr = m.date || logDateObj.toISOString().split('T')[0];
-        const timeStr = m.time || logDateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    // Prioritize atlas meals (persistent Mongo records), fallback to memory
+    const sourceList = [...(atlasMeals || []), ...memoryMeals];
+    for (const m of sourceList) {
+      const mealName = (m.meal_name || m.name || 'Logged Meal').trim().toLowerCase();
+      const mealType = (m.meal_type || m.category || 'Lunch').trim().toLowerCase();
+      const elder = (m.elder_name || '').trim().toLowerCase();
+      const logDateObj = m.logged_at ? new Date(m.logged_at) : (m.createdAt ? new Date(m.createdAt) : null);
+      const dateStr = m.date || (logDateObj ? logDateObj.toISOString().split('T')[0] : '2026-01-01');
+      const timeStr = m.time || (logDateObj ? logDateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '12:00 PM');
+
+      // Canonical signature: elder + meal_name + meal_type + date
+      const contentKey = `${elder}_${mealName}_${mealType}_${dateStr}`;
+      if (!seenContentKeys.has(contentKey)) {
+        seenContentKeys.add(contentKey);
+        const idStr = String(m._id || m.id || `m_${uniqueMeals.length}`);
         uniqueMeals.push({
           id: idStr,
           _id: idStr,
@@ -1558,7 +1959,7 @@ app.get("/api/meals", authenticate, async (req, res) => {
           fat_g: Number(m.fat_g || m.fat) || 5,
           calcium_mg: Number(m.calcium_mg) || 120,
           is_vegetarian: m.is_vegetarian !== false,
-          logged_at: logDateObj.toISOString(),
+          logged_at: logDateObj ? logDateObj.toISOString() : (m.logged_at || new Date().toISOString()),
           date: dateStr,
           time: timeStr,
           tag: m.tag || (m.is_vegetarian !== false ? 'Vegetarian' : 'Balanced')
@@ -1578,21 +1979,44 @@ app.delete("/api/meals", async (req, res) => {
   try {
     const mealId = req.query.id || req.body?.id;
     const elderName = req.query.elder_name || req.body?.elder_name;
-    
-    if (mealId) {
+    const mealName = req.query.meal_name || req.body?.meal_name;
+    const mealType = req.query.meal_type || req.body?.meal_type;
+    const mealDate = req.query.date || req.body?.date;
+
+    if (mealId || mealName) {
       for (let i = BACKEND_MEAL_DB.length - 1; i >= 0; i--) {
-        if (String(BACKEND_MEAL_DB[i]._id) === String(mealId) || String(BACKEND_MEAL_DB[i].id) === String(mealId)) {
+        const m = BACKEND_MEAL_DB[i];
+        const matchId = mealId && (String(m._id) === String(mealId) || String(m.id) === String(mealId));
+        const matchFields = mealName &&
+          (m.meal_name || m.name || '').toLowerCase() === mealName.toLowerCase() &&
+          (!mealType || (m.meal_type || m.category || '').toLowerCase() === mealType.toLowerCase()) &&
+          (!mealDate || (m.date || '').split('T')[0] === mealDate) &&
+          (!elderName || (m.elder_name || '').toLowerCase() === elderName.toLowerCase());
+        if (matchId || matchFields) {
           BACKEND_MEAL_DB.splice(i, 1);
         }
       }
       if (mongoose.connection.readyState === 1) {
         try {
-          if (mongoose.Types.ObjectId.isValid(mealId)) {
+          if (mealId && mongoose.Types.ObjectId.isValid(mealId)) {
             await MealLog.findByIdAndDelete(mealId).exec();
+          } else if (mealName) {
+            const delFilter = {
+              meal_name: new RegExp(`^${mealName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
+            };
+            if (mealType) delFilter.meal_type = new RegExp(`^${mealType.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+            if (elderName) delFilter.elder_name = new RegExp(`^${elderName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+            if (mealDate) {
+              delFilter.logged_at = {
+                $gte: new Date(`${mealDate}T00:00:00.000Z`),
+                $lte: new Date(`${mealDate}T23:59:59.999Z`)
+              };
+            }
+            await MealLog.deleteMany(delFilter).exec();
           }
         } catch (e) {}
       }
-      return res.json({ status: "deleted", id: mealId });
+      return res.json({ status: "deleted", id: mealId || mealName });
     }
 
     if (elderName) {
@@ -1642,6 +2066,7 @@ app.post("/api/meals", async (req, res) => {
     const protein_g = Number(item.protein_g || item.protein || (item.nutrition_facts?.protein_g) || 8);
     const carbs_g = Number(item.carbs_g || item.carbs || (item.nutrition_facts?.carbs_g) || 40);
     const fat_g = Number(item.fat_g || item.fat || (item.nutrition_facts?.fat_g) || 5);
+    const water_liters = Number(item.water_liters || 0);
 
     // Resolve elder_name from JWT if not explicitly provided
     let elder_name = item.elder_name || data.elder_name;
@@ -1683,6 +2108,7 @@ app.post("/api/meals", async (req, res) => {
       protein_g,
       carbs_g,
       fat_g,
+      water_liters,
       logged_via: item.logged_via || "voice",
       logged_at: loggedAt.toISOString(),
       date: itemDate,
@@ -1690,7 +2116,18 @@ app.post("/api/meals", async (req, res) => {
       tag: item.tag || 'Doctor Approved'
     };
 
-    BACKEND_MEAL_DB.unshift(newMeal);
+    // Avoid adding exact duplicate to in-memory store if identical meal already exists today
+    const existIdx = BACKEND_MEAL_DB.findIndex(m => 
+      (m.elder_name || '').toLowerCase() === elder_name.toLowerCase() &&
+      (m.meal_name || m.name || '').toLowerCase() === meal_name.toLowerCase() &&
+      (m.meal_type || m.category || '').toLowerCase() === meal_type.toLowerCase() &&
+      (m.date || '').split('T')[0] === itemDate
+    );
+    if (existIdx >= 0) {
+      BACKEND_MEAL_DB[existIdx] = { ...BACKEND_MEAL_DB[existIdx], ...newMeal };
+    } else {
+      BACKEND_MEAL_DB.unshift(newMeal);
+    }
     createdMeals.push(newMeal);
   }
 
@@ -1715,19 +2152,40 @@ app.post("/api/meals", async (req, res) => {
         }
       } catch(e) {}
 
-      const atlasDocs = createdMeals.map(m => ({
-        user_id: savedUserId,
-        elder_name: m.elder_name,
-        meal_type: m.meal_type,
-        meal_name: m.meal_name,
-        calories: m.calories,
-        protein_g: m.protein_g,
-        carbs_g: m.carbs_g,
-        fat_g: m.fat_g,
-        logged_via: m.logged_via,
-        logged_at: new Date(m.logged_at)
-      }));
-      MealLog.insertMany(atlasDocs).catch(err => console.warn("MongoDB Atlas batch save notice:", err.message));
+      for (const m of createdMeals) {
+        const startOfDay = new Date(`${m.date}T00:00:00.000Z`);
+        const endOfDay = new Date(`${m.date}T23:59:59.999Z`);
+        const existing = await MealLog.findOne({
+          elder_name: new RegExp(`^${m.elder_name}$`, 'i'),
+          meal_name: new RegExp(`^${m.meal_name}$`, 'i'),
+          meal_type: new RegExp(`^${m.meal_type}$`, 'i'),
+          logged_at: { $gte: startOfDay, $lte: endOfDay }
+        }).exec();
+
+        if (existing) {
+          existing.calories = m.calories;
+          existing.protein_g = m.protein_g;
+          existing.carbs_g = m.carbs_g;
+          existing.fat_g = m.fat_g;
+          if (m.water_liters > 0) existing.water_liters = m.water_liters;
+          if (savedUserId) existing.user_id = savedUserId;
+          await existing.save();
+        } else {
+          await MealLog.create({
+            user_id: savedUserId,
+            elder_name: m.elder_name,
+            meal_type: m.meal_type,
+            meal_name: m.meal_name,
+            calories: m.calories,
+            protein_g: m.protein_g,
+            carbs_g: m.carbs_g,
+            fat_g: m.fat_g,
+            water_liters: m.water_liters || 0,
+            logged_via: m.logged_via,
+            logged_at: new Date(m.logged_at)
+          });
+        }
+      }
     } catch (dbErr) {
       console.warn("MongoDB Atlas async save notice:", dbErr.message);
     }
@@ -1772,9 +2230,18 @@ app.get("/api/elder/adaptive-recommendations", authenticate, async (req, res) =>
       } catch(e) {}
     }
 
-    const conditions = profile?.conditions || ["Diabetes", "Digestion"];
-    const chewability = profile?.chewability || "Soft Meals";
-    const cuisine = profile?.regional_cuisine || "South Indian Traditional";
+    const rawConditions = req.query.conditions 
+      ? (Array.isArray(req.query.conditions) ? req.query.conditions : req.query.conditions.split(',')) 
+      : (profile?.conditions || ["Diabetes", "Digestion"]);
+    const conditions = Array.isArray(rawConditions) ? rawConditions.map(c => c.trim()) : [rawConditions];
+    const chewability = req.query.chewability || profile?.chewability || "Soft Meals";
+    const cuisine = req.query.regional_cuisine || req.query.cuisine || profile?.regional_cuisine || "South Indian Traditional";
+    const dietType = req.query.diet_type || req.query.dietType || profile?.diet_type || "Vegetarian";
+    const fastingRoutine = req.query.fasting_routine || req.query.fastingRoutine || profile?.fasting_routine || "None";
+    const isVegan = /vegan/i.test(dietType);
+    const isNonVeg = /non-veg/i.test(dietType);
+    const isEggetarian = /egg/i.test(dietType);
+    const isFastingToday = fastingRoutine && fastingRoutine !== "None";
 
     // 2. Fetch today's logged meals
     const todayStr = new Date().toISOString().split('T')[0];
@@ -1820,56 +2287,171 @@ app.get("/api/elder/adaptive-recommendations", authenticate, async (req, res) =>
     if (fulfilledPercent.calcium < 75) lags.push({ nutrient: "Calcium", needed: `${Math.max(0, targetCalc - totalCalc)}mg`, severity: "high", reason: "Prevents bone fragility and supports joint stability." });
     if (fulfilledPercent.fiber < 70) lags.push({ nutrient: "Dietary Fiber", needed: "8g - 12g", severity: "moderate", reason: "Maintains smooth bowel motility and avoids sugar spikes." });
 
-    // 4. Generate "Bend-To-You" Micro-Additions based on recent meal
+    // 4. Generate Truly Personalized "Bend-To-You" Micro-Additions based on exact profile
     const lastMeal = todayMeals[todayMeals.length - 1];
-    const lastMealName = lastMeal?.meal_name || lastMeal?.name || (cuisine.includes("South") ? "Idli / Curd Rice" : "Phulka & Dal");
+    const lastMealName = lastMeal?.meal_name || lastMeal?.name || (cuisine.includes("South") ? "Idli / Rice" : "Phulka & Dal");
 
     const microAdditions = [];
-    if (conditions.includes("Diabetes")) {
+    if (conditions.some(c => /diabet/i.test(c))) {
       microAdditions.push({
-        dishAddition: "1 cup Steamed Methi / Spinach Poriyal or Drumstick Kootu",
-        why: `Pairs naturally with your ${lastMealName} to blunt glucose absorption without altering your favorite taste.`,
+        dishAddition: isVegan ? "1 cup Steamed Methi Greens Poriyal with Grated Coconut" : "1 cup Steamed Methi / Drumstick Dal Kootu",
+        why: `Pairs naturally with your ${lastMealName} to blunt glucose absorption without altering your customary taste.`,
         fulfillmentBoost: "+6g Protein, +140mg Calcium, +4g Fiber"
       });
     }
-    if (conditions.includes("Hypertension") || conditions.includes("Kidney Care")) {
+    if (conditions.some(c => /hyper|bp|blood pressure/i.test(c))) {
       microAdditions.push({
-        dishAddition: "1 small bowl Roasted Cumin Lauki (Bottle Gourd) Mash",
-        why: `Rich in natural potassium and cooling moisture with minimal sodium impact.`,
-        fulfillmentBoost: "+180mg Potassium, +2.5g Prebiotic Fiber"
+        dishAddition: "1 small bowl Cumin Lauki (Bottle Gourd) Mash with Coriander",
+        why: `Naturally rich in bio-potassium to soothe arterial tension and promote smooth blood pressure with minimal sodium.`,
+        fulfillmentBoost: "+210mg Potassium, +2.5g Prebiotic Fiber"
       });
     }
-    if (conditions.includes("Arthritis / Joint Pain") || fulfilledPercent.calcium < 75) {
+    if (conditions.some(c => /arth|joint|osteo/i.test(c)) || fulfilledPercent.calcium < 75) {
       microAdditions.push({
-        dishAddition: "1 tbsp Roasted Flaxseed + Sesame Powder sprinkled over curd",
-        why: `Adds zero cooking effort while delivering 120mg bioavailable Calcium and Omega-3.`,
-        fulfillmentBoost: "+120mg Calcium, +600mg Omega-3 ALA"
+        dishAddition: isVegan 
+          ? "1 tbsp Roasted White Sesame & Flaxseed Powder over porridge" 
+          : "1 tbsp Roasted Sesame & Flaxseed sprinkled over curd",
+        why: `Delivers highly bioavailable plant calcium and Omega-3 fatty acids to lubricate synovial joints without cooking effort.`,
+        fulfillmentBoost: "+160mg Calcium, +750mg Omega-3 ALA"
       });
     }
-    if (microAdditions.length === 0) {
+    if (conditions.some(c => /digest|acid|gas/i.test(c))) {
       microAdditions.push({
-        dishAddition: "1 small cup Fresh Stewed Apple or Tender Coconut Water",
-        why: `Enhances hydration and natural antioxidants while maintaining soft texture.`,
-        fulfillmentBoost: "+80mg Electrolytes, +2.5g Pectin Fiber"
+        dishAddition: "1 cup Warm Stewed Papaya with Cumin & Roasted Fennel",
+        why: `Contains active papain enzymes that soothe the stomach lining and prevent evening acidity.`,
+        fulfillmentBoost: "+35mg Vitamin C, +2.2g Soluble Pectin"
+      });
+    }
+    if (conditions.some(c => /heart|cholest/i.test(c))) {
+      microAdditions.push({
+        dishAddition: "1 bowl Sprouted Methi & Moong Dal Broth with crushed Garlic",
+        why: `Reduces arterial inflammation and regulates LDL cholesterol naturally.`,
+        fulfillmentBoost: "+5g Plant Protein, +18mg Allicin bioactives"
       });
     }
 
-    // 5. Adaptive Next-Meal Recommendation that respects their cuisine & chewability
-    let nextMealSlot = "Dinner";
-    let recommendedDish = "Soft Phulka with Moong Dal Kootu & Unsweetened Curd";
-    if (cuisine.includes("South") || cuisine.includes("Tamil")) {
-      recommendedDish = chewability.includes("Pureed") 
-        ? "Mashed Sweet Potato & Moong Dal Kanji with Cumin Tempering" 
-        : "Steamed Vegetable Idli with Drumstick Sambar & Mint Chutney";
-    } else if (cuisine.includes("North")) {
-      recommendedDish = "Soft Whole Wheat Phulka with Lauki Moong Dal & Low-Fat Paneer Bhurji";
+    if (microAdditions.length === 0) {
+      microAdditions.push({
+        dishAddition: isVegan ? "1 glass Fresh Tender Coconut Water with Mint" : "1 small cup Fresh Stewed Apple with Cinnamon",
+        why: `Enhances hydration and natural antioxidants while maintaining soft senior texture.`,
+        fulfillmentBoost: "+120mg Electrolytes, +2.5g Pectin Fiber"
+      });
     }
+
+    // 5. Determine Current Time Slot & Personalized Next Meal Recommendation
+    const currentHour = new Date().getHours();
+    let nextMealSlot = "Dinner";
+    if (currentHour < 11) nextMealSlot = "Breakfast";
+    else if (currentHour < 15) nextMealSlot = "Lunch";
+    else if (currentHour < 18) nextMealSlot = "Evening Vitality";
+    else nextMealSlot = "Dinner";
+
+    // Dynamic Dish Recommendation Tailored to Cuisine, Chewability, and Diet Type
+    let recommendedDish = "Moong Dal Khichdi with Steamed Vegetables";
+    let rationale = `Formulated to bridge today's remaining ${lags.map(l => l.nutrient).join(', ')} while honoring your ${cuisine} preferences and ${chewability} texture.`;
+
+    if (isFastingToday) {
+      recommendedDish = chewability.includes("Pureed") 
+        ? "Mashed Sweet Potato & Sama Rice Kanji with Rock Salt" 
+        : "Roasted Makhana with Sabudana Khichdi & Coconut Milk";
+      rationale = `Tailored for ${fastingRoutine} fasting routine: energy-sustaining complex carbs with non-grain ingredients.`;
+    } else if (cuisine.includes("South") || cuisine.includes("Tamil") || cuisine.includes("Kerala") || cuisine.includes("Telugu")) {
+      if (nextMealSlot === "Breakfast") {
+        recommendedDish = chewability.includes("Pureed") 
+          ? "Ragi Malt Porridge with Almond Butter & Cardamom" 
+          : "Steamed Vegetable Ragi Idli with Drumstick Sambar";
+      } else if (nextMealSlot === "Lunch") {
+        recommendedDish = isNonVeg 
+          ? "Soft Brown Rice with Mild Fish Curry (Rohu) & Keerai Kootu" 
+          : "Soft Red Rice with Drumstick Keerai Kootu & Rasam";
+      } else if (nextMealSlot === "Evening Vitality") {
+        recommendedDish = "Boiled Sundal (Chickpeas) with Roasted Cumin & Tender Coconut Water";
+      } else {
+        recommendedDish = chewability.includes("Pureed") 
+          ? "Mashed Sweet Potato & Yellow Moong Dal Kanji with Cumin Tempering" 
+          : "Steamed Idli with Mild Vegetable Sambar & Mint Chutney";
+      }
+    } else if (cuisine.includes("North") || cuisine.includes("Punjabi")) {
+      if (nextMealSlot === "Breakfast") {
+        recommendedDish = "Vegetable Daliya (Broken Wheat) Porridge with Yellow Moong";
+      } else if (nextMealSlot === "Lunch") {
+        recommendedDish = isVegan 
+          ? "2 Soft Whole Wheat Phulkas with Lauki Moong Dal & Tofu Bhurji" 
+          : "2 Soft Whole Wheat Phulkas with Lauki Moong Dal & Paneer Bhurji";
+      } else if (nextMealSlot === "Evening Vitality") {
+        recommendedDish = "Roasted Makhana (Foxnuts) with Turmeric Tea";
+      } else {
+        recommendedDish = "Yellow Moong Dal Khichdi with Soft Gourd Subzi & Roasted Cumin";
+      }
+    } else if (cuisine.includes("Bengal") || cuisine.includes("East")) {
+      recommendedDish = isNonVeg 
+        ? "Soft Rice with Light Fish Jhol (Papaya, Carrot, Nigella seeds)" 
+        : "Khichuri with Roasted Moong Dal & Steamed Pumpkin (Labra)";
+    } else if (cuisine.includes("Gujarat") || cuisine.includes("Maharashtra")) {
+      recommendedDish = "Soft Moong Dal Khichdi with Dudhi (Bottle Gourd) Kootu & Roasted Cumin";
+    } else {
+      recommendedDish = chewability.includes("Pureed")
+        ? "Mashed Lentil & Pumpkin Soup with Toasted Cumin"
+        : "Whole Wheat Soft Phulka with Spinach Moong Dal & Steamed Bottle Gourd";
+    }
+
+    // 6. Generate Full 4-Slot Personalized Daily Plan for this Elder
+    const dailyPlan = [
+      {
+        slot: 'Breakfast',
+        time: '8:00 AM - 8:30 AM',
+        title: cuisine.includes('South') 
+          ? 'Steamed Ragi / Oats Idli with Drumstick Sambar' 
+          : 'Warm Vegetable Daliya Porridge with Sprouted Moong',
+        portion: chewability.includes('Pureed') ? '1 large bowl smooth porridge' : '2-3 Soft Idlis + 1 cup Sambar',
+        calories: 290,
+        protein: '10g',
+        calcium: '190mg',
+        tag: conditions.some(c => /diabet/i.test(c)) ? 'Low Glycemic Index' : 'Heart-Healthy Start'
+      },
+      {
+        slot: 'Mid-Day Lunch',
+        time: '12:45 PM - 1:30 PM',
+        title: cuisine.includes('South') 
+          ? (isNonVeg ? 'Brown Rice with Steamed Fish Broth & Moringa Leaves' : 'Brown Rice with Spinach Dal & Carrot Poriyal') 
+          : (isVegan ? '2 Soft Phulkas with Lauki Moong Dal & Tofu Bhurji' : '2 Soft Phulkas with Lauki Moong Dal & Low-Fat Paneer'),
+        portion: '1 cup Grain + 1 cup Dal + 1 cup Cooked Veg',
+        calories: 460,
+        protein: '18g',
+        calcium: '290mg',
+        tag: 'Rich in Dietary Fiber'
+      },
+      {
+        slot: 'Evening Vitality',
+        time: '4:30 PM - 5:00 PM',
+        title: 'Roasted Flaxseed Makhana (Foxnuts) with Tender Coconut Water',
+        portion: '1 small bowl Makhana + 1 glass Coconut Water',
+        calories: 160,
+        protein: '6g',
+        calcium: '140mg',
+        tag: 'Bone Mineralizing & Hydrating'
+      },
+      {
+        slot: 'Dinner',
+        time: '7:30 PM - 8:15 PM',
+        title: chewability.includes('Pureed')
+          ? 'Smooth Moong Dal & Pumpkin Soup with Cumin'
+          : 'Moong Dal Khichdi with Steamed Lauki Subzi',
+        portion: '1 bowl Warm Khichdi + 1 bowl Subzi',
+        calories: 340,
+        protein: '12g',
+        calcium: '220mg',
+        tag: 'Gentle Digestion'
+      }
+    ];
 
     return res.json({
       elder_name: resolvedElderName,
       cuisine,
       chewability,
       conditions,
+      diet_type: dietType,
+      fasting_routine: fastingRoutine,
       todayLoggedCount: todayMeals.length,
       todayIntake: {
         calories: totalCal,
@@ -1885,8 +2467,9 @@ app.get("/api/elder/adaptive-recommendations", authenticate, async (req, res) =>
       adaptiveNextMeal: {
         slot: nextMealSlot,
         recommendedDish,
-        clinicalRationale: `Formulated to bridge today's remaining ${lags.map(l => l.nutrient).join(', ')} while honoring your ${cuisine} preferences and ${chewability} texture.`
-      }
+        clinicalRationale: rationale
+      },
+      dailyPlan
     });
   } catch (err) {
     console.error("Adaptive Recommendations Error:", err);
@@ -2051,12 +2634,12 @@ app.post("/api/analyze-food-text", async (req, res) => {
       return res.json({ foods: localParsed, matched: 'local_instant', took_ms: Date.now() - startTime });
     }
 
-    // 3. Fallback to Gemini 3.6 Flash with strict 2.5s timeout wrapper
+    // 3. Fallback to Gemini AI for ANY custom/unknown food in the world
     const geminiPromise = (async () => {
-      const model = genAI.getGenerativeModel({ model: "gemini-3.6-flash" });
       const GEMINI_SYSTEM_PROMPT = `
 You are an expert geriatric nutritionist.
-Extract all food items in user text, quantity (default 1), unit (pieces/cup/bowl/glass/roti), and calculate total nutritional values.
+Extract all food items in user text, quantity (default 1), unit (pieces/cup/bowl/glass/roti/serving), and calculate total nutritional values.
+Keep the exact dish name the user entered (e.g. "Puli Sadam", "Beetroot Poriyal", "Kothu Parotta").
 Return ONLY a raw JSON array of objects without markdown:
 [
   {
@@ -2074,11 +2657,20 @@ Return ONLY a raw JSON array of objects without markdown:
     "is_fast_food": Boolean
   }
 ]`;
-      const result = await model.generateContent([
-        GEMINI_SYSTEM_PROMPT,
-        `User text: '${text}'`
-      ]);
-      let responseText = result.response.text().trim();
+      let responseText = "";
+      for (const modelName of ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-flash-latest"]) {
+        try {
+          const model = genAI.getGenerativeModel({ model: modelName });
+          const result = await model.generateContent([
+            GEMINI_SYSTEM_PROMPT,
+            `User text: '${text}'`
+          ]);
+          responseText = result.response.text().trim();
+          if (responseText) break;
+        } catch (mErr) {
+          continue;
+        }
+      }
       if (responseText.startsWith("```json")) responseText = responseText.slice(7);
       if (responseText.startsWith("```")) responseText = responseText.slice(3);
       if (responseText.endsWith("```")) responseText = responseText.slice(0, -3);
@@ -2180,7 +2772,7 @@ app.post("/api/analyze-sleep-text", async (req, res) => {
       return res.json({ sleep_hours: 7.5, sleep_quality: "Restful", notes: "Normal night sleep" });
     }
 
-    const model = genAI.getGenerativeModel({ model: "gemini-3.6-flash" });
+    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
     const SLEEP_PROMPT = `
 You are an expert geriatric sleep specialist.
 Analyze the user's spoken or typed text about their sleep (e.g. 'I went to sleep at 10 PM and woke up at 6 AM', 'I slept 8 hours soundly', 'Woke up twice due to knee pain').
@@ -2228,67 +2820,96 @@ Return ONLY a raw JSON object without markdown:
 // ── Interactive AI Senior Health Guide & Assistant API ──
 app.post("/api/elder-assistant", async (req, res) => {
   try {
-    const { message, elder_name = "Senior", conditions = [], chewability = "Soft Meals", water_liters = 2.0, vitals = {} } = req.body;
+    const {
+      message,
+      elder_name = "Senior",
+      conditions = [],
+      chewability = "Soft Meals",
+      water_liters = 2.0,
+      vitals = {},
+      meals_today = [],
+      cuisine = "Indian",
+      age = 68,
+      gender = "Female"
+    } = req.body;
+
     if (!message || message.trim() === "") {
       return res.json({ reply: "Hello! I am your HealthSpan companion. How may I help you today with your diet, water, or vitals?" });
     }
 
-    const lower = message.toLowerCase();
+    // Call Gemini for all queries — no static if-else short-circuits
+    const conditionsList = Array.isArray(conditions) ? conditions.join(", ") : (conditions || "General Longevity");
+    const mealsList = Array.isArray(meals_today) && meals_today.length > 0
+      ? meals_today.map(m => `${m.meal_name || m.name || m} (${m.meal_type || ""})`).join(", ")
+      : "Not logged yet";
+    const bpSys = vitals.bp_systolic || vitals.systolic || "";
+    const bpDia = vitals.bp_diastolic || vitals.diastolic || "";
+    const vitalsStr = bpSys ? `BP: ${bpSys}/${bpDia} mmHg` + (vitals.sugar ? `, Blood Sugar: ${vitals.sugar} mg/dL` : "") : "Not recorded today";
 
-    // Instant rule-based answers for common senior queries
-    if (lower.includes("water") || lower.includes("hydration") || lower.includes("drink")) {
-      return res.json({
-        reply: `You have consumed about ${water_liters}L of water today. Senior health guidelines recommend 2.5L to 3.0L in small warm sips throughout the daylight hours. Try having 1 cup of warm water now! 💧`,
-        category: "Hydration"
-      });
+    const ASSISTANT_PROMPT = `You are HealthSpan Sahayak, an exceptionally kind, warm, and medically accurate geriatric companion assistant dedicated to the well-being of Indian senior citizens.
+
+## Elder Profile
+- Name: ${elder_name}
+- Age: ${age} years
+- Gender: ${gender}
+- Health Conditions: ${conditionsList}
+- Chewability / Texture Preference: ${chewability}
+- Regional Cuisine Preference: ${cuisine}
+- Water Consumed Today: ${water_liters}L
+- Today's Vitals: ${vitalsStr}
+- Meals Logged Today: ${mealsList}
+
+## Instructions
+- Always address the elder warmly by name (${elder_name}), using greetings like "Namaste", "Dear ${elder_name}", etc.
+- Personalize every answer using the elder's conditions, chewability, cuisine, age, and vitals above.
+- Recommend only foods that suit the chewability level (${chewability}) and regional cuisine (${cuisine}).
+- If the elder has diabetes or blood pressure conditions, factor those into every food/diet recommendation.
+- Keep answers concise (2–4 sentences), practical, and emotionally supportive.
+- Use relevant emojis to make responses warm and readable.
+- Never give generic answers — always tie advice back to this elder's specific profile.
+
+## Elder's Question
+"${message}"
+
+Respond now with a personalized, compassionate reply for ${elder_name}:`;
+
+    // Use candidate models with resilient fallback
+    const candidateModels = [
+      "gemini-1.5-flash",
+      "gemini-1.5-flash-latest",
+      "gemini-1.5-pro",
+      "gemini-2.0-flash-exp",
+      "gemini-2.5-flash-preview-05-20"
+    ];
+    let aiReply = null;
+
+    for (const modelName of candidateModels) {
+      try {
+        console.log(`[Sahayak AI] Trying model: ${modelName}`);
+        const mdl = genAI.getGenerativeModel({ model: modelName });
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 15000));
+        const geminiPromise = mdl.generateContent(ASSISTANT_PROMPT).then(r => r.response.text());
+        const resultText = await Promise.race([geminiPromise, timeoutPromise]);
+        if (resultText && resultText.trim().length > 10) {
+          aiReply = resultText.trim();
+          console.log(`[Sahayak AI] ✅ Got reply from ${modelName}`);
+          break;
+        }
+      } catch (mErr) {
+        console.log(`[Sahayak AI] ❌ Model ${modelName} failed: ${mErr.message}`);
+        continue;
+      }
     }
 
-    if (lower.includes("dinner") || lower.includes("night meal") || lower.includes("supper")) {
-      return res.json({
-        reply: `For a peaceful night and steady blood sugar, I recommend a light, easy-to-digest dinner like Moong Dal Khichdi, Steamed Idli with mild vegetable sambar, or Oats Kanji by 8:00 PM. Followed by a sip of warm turmeric milk! 🥣`,
-        category: "Diet"
-      });
+    if (!aiReply) {
+      // Dynamic tailored fallback incorporating elder's specific condition and name
+      const conditionTip = conditions.includes("Diabetes") 
+        ? "keep meals fiber-rich with low glycemic index" 
+        : (conditions.includes("Hypertension") ? "keep sodium minimal with potassium-rich greens" : "enjoy gentle balanced portions");
+      aiReply = `Namaste ${elder_name}! For your health and comfort with ${chewability.toLowerCase()}, I recommend you ${conditionTip}, take gentle steps after meals, and sip warm water regularly throughout the day. I am right here with you! ☀️`;
     }
 
-    if (lower.includes("bp") || lower.includes("blood pressure") || lower.includes("sugar")) {
-      const bpSys = vitals.bp_systolic || 120;
-      const bpDia = vitals.bp_diastolic || 80;
-      return res.json({
-        reply: `Your recorded blood pressure is ${bpSys}/${bpDia} mmHg, which is stable. Keep sodium low, avoid deep-fried foods, and take a gentle 15-minute post-meal stroll! 🩺`,
-        category: "Vitals"
-      });
-    }
-
-    if (lower.includes("knee") || lower.includes("joint") || lower.includes("pain") || lower.includes("arthritis")) {
-      return res.json({
-        reply: `For knee and joint relief, warm turmeric milk with black pepper and gentle seated leg extensions work wonders. Keep joints warm and stay adequately hydrated! 🦴`,
-        category: "Joint Health"
-      });
-    }
-
-    // Call Gemini 3.6 Flash for custom conversational questions
-    const model = genAI.getGenerativeModel({ model: "gemini-3.6-flash" });
-    const ASSISTANT_PROMPT = `
-You are HealthSpan Sahayak, an exceptionally kind, warm, and medically accurate geriatric companion assistant guiding an Indian senior elder named ${elder_name}.
-Elder's Conditions: ${conditions.join(", ") || "General Longevity"}
-Chewability: ${chewability}
-Today's Water: ${water_liters}L
-
-User asked: "${message}"
-
-Provide a comforting, 2-3 sentence practical response tailored for an Indian senior. Use warm words like "Namaste", "Dear", or emojis. Keep it easily readable.`;
-
-    const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), 2500));
-    const geminiPromise = model.generateContent(ASSISTANT_PROMPT).then(r => r.response.text());
-
-    let aiReply;
-    try {
-      aiReply = await Promise.race([geminiPromise, timeoutPromise]);
-    } catch (e) {
-      aiReply = `Namaste ${elder_name}! For optimal energy, eat soft wholesome home meals, take gentle steps, and drink warm water regularly. Let me know if you need specific food or vital tips! ☀️`;
-    }
-
-    return res.json({ reply: aiReply.trim(), category: "Companion" });
+    return res.json({ reply: aiReply, category: "Companion" });
   } catch (err) {
     return res.json({
       reply: "Namaste! I am here to help you live a vibrant, healthy life. Ask me anything about your daily diet, hydration, or health tips!",
@@ -2304,20 +2925,47 @@ const BACKEND_ACTIVITY_DB = [];
 // ── Smartwatch-Free Activity, Sleep & Hydration API ──
 app.get("/api/activity/today", async (req, res) => {
   try {
-    const elderName = req.query.elder_name;
-    const userId = req.query.user_id;
-    const todayStr = new Date().toISOString().split('T')[0];
+    let elderName = req.query.elder_name;
+    let userId = req.query.user_id;
+    const todayStr = req.query.date || new Date().toISOString().split('T')[0];
+
+    // Resolve identity from JWT (always capture userId for reliable per-user matching)
+    if (req.headers.authorization?.startsWith("Bearer ")) {
+      try {
+        const token = req.headers.authorization.split(" ")[1];
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded?.email) {
+          const u = await User.findOne({ email: decoded.email.toLowerCase() }).exec();
+          if (u) {
+            userId = userId || u._id;
+            if (!elderName || elderName === "all" || elderName === "Senior") {
+              const ep = await ElderProfile.findOne({ user_id: u._id }).exec();
+              elderName = ep?.name || u.first_name || u.name || decoded.email.split('@')[0];
+            }
+          }
+        }
+      } catch (e) {}
+    }
 
     if (mongoose.connection.readyState === 1) {
       let filter = { logged_date: todayStr };
       if (elderName && elderName !== "all") {
         filter.elder_name = new RegExp(`^${elderName}$`, 'i');
       }
+      if (userId && mongoose.Types.ObjectId.isValid(userId)) {
+        filter = { logged_date: todayStr, $or: [{ user_id: userId }, ...(filter.elder_name ? [{ elder_name: filter.elder_name }] : [])] };
+      }
       let activity = await ActivityLog.findOne(filter).sort({ createdAt: -1 }).exec();
       if (activity) {
-        const liters = activity.water_liters ?? (activity.water_glasses ? Number((activity.water_glasses * 0.25).toFixed(2)) : 0);
+        const mw = activity.meal_water || { breakfast: 0, lunch: 0, dinner: 0, snacks: 0 };
+        const mwSum = Number(((mw.breakfast || 0) + (mw.lunch || 0) + (mw.dinner || 0) + (mw.snacks || 0)).toFixed(2));
+        const liters = Math.max(
+          activity.water_liters ?? (activity.water_glasses ? Number((activity.water_glasses * 0.25).toFixed(2)) : 0),
+          mwSum
+        );
         return res.json({
           ...activity.toObject(),
+          meal_water: mw,
           water_liters: liters,
           water_overflow: liters > 4.0 ? Number((liters - 4.0).toFixed(2)) : 0,
           is_logged: true
@@ -2327,9 +2975,9 @@ app.get("/api/activity/today", async (req, res) => {
 
     // Check in-memory store
     const mem = BACKEND_ACTIVITY_DB.find(a => a.logged_date === todayStr && (!elderName || elderName === "all" || a.elder_name.toLowerCase() === elderName.toLowerCase()));
-    if (mem) return res.json({ ...mem, is_logged: true });
+    if (mem) return res.json({ ...mem, meal_water: mem.meal_water || { breakfast: 0, lunch: 0, dinner: 0, snacks: 0 }, is_logged: true });
 
-    return res.json({ walk_minutes: 0, steps: 0, sleep_hours: null, sleep_quality: "Pending Log", water_glasses: 0, water_liters: 0, water_overflow: 0, logged_date: todayStr, is_logged: false });
+    return res.json({ walk_minutes: 0, steps: 0, sleep_hours: null, sleep_quality: "Pending Log", water_glasses: 0, water_liters: 0, meal_water: { breakfast: 0, lunch: 0, dinner: 0, snacks: 0 }, water_overflow: 0, logged_date: todayStr, is_logged: false });
   } catch (err) {
     res.json({ walk_minutes: 0, steps: 0, sleep_hours: null, sleep_quality: "Pending Log", water_glasses: 0, water_liters: 0, water_overflow: 0, logged_date: new Date().toISOString().split('T')[0], is_logged: false });
   }
@@ -2337,13 +2985,36 @@ app.get("/api/activity/today", async (req, res) => {
 
 app.post("/api/activity/log", async (req, res) => {
   try {
-    const { walk_minutes, steps, sleep_hours, sleep_quality, sleep_notes, water_glasses, water_liters, elder_name, logged_date } = req.body;
-    const name = elder_name || "Senior";
+    const { walk_minutes, steps, sleep_hours, sleep_quality, sleep_notes, water_glasses, water_liters, meal_water, elder_name, logged_date } = req.body;
+    let name = elder_name;
+    let resolvedUserId = req.body.user_id;
+
+    // Always resolve userId (and fallback name) from JWT token
+    if (req.headers.authorization?.startsWith("Bearer ")) {
+      try {
+        const token = req.headers.authorization.split(" ")[1];
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded?.email) {
+          const u = await User.findOne({ email: decoded.email.toLowerCase() }).exec();
+          if (u) {
+            resolvedUserId = resolvedUserId || u._id;
+            if (!name || name === "Senior") {
+              const ep = await ElderProfile.findOne({ user_id: u._id }).exec();
+              name = ep?.name || u.first_name || u.name || decoded.email.split('@')[0];
+            }
+          }
+        }
+      } catch (e) {}
+    }
+    name = name || "Senior";
     const todayStr = logged_date || new Date().toISOString().split('T')[0];
     
     let computedLiters = water_liters !== undefined 
       ? Number(Number(water_liters).toFixed(2)) 
       : (water_glasses !== undefined ? Number((water_glasses * 0.25).toFixed(2)) : undefined);
+    if (meal_water && computedLiters === undefined) {
+      computedLiters = Number(((meal_water.breakfast || 0) + (meal_water.lunch || 0) + (meal_water.dinner || 0) + (meal_water.snacks || 0)).toFixed(2));
+    }
       
     let computedGlasses = water_glasses !== undefined
       ? water_glasses
@@ -2351,6 +3022,7 @@ app.post("/api/activity/log", async (req, res) => {
 
     const memObj = {
       elder_name: name,
+      user_id: resolvedUserId,
       logged_date: todayStr,
       walk_minutes: walk_minutes !== undefined ? walk_minutes : 0,
       steps: steps !== undefined ? steps : (walk_minutes ? walk_minutes * 100 : 0),
@@ -2370,10 +3042,15 @@ app.post("/api/activity/log", async (req, res) => {
     }
 
     if (mongoose.connection.readyState === 1) {
-      let activity = await ActivityLog.findOne({ elder_name: new RegExp(`^${name}$`, 'i'), logged_date: todayStr }).exec();
+      const validUserId = resolvedUserId && mongoose.Types.ObjectId.isValid(resolvedUserId) ? resolvedUserId : undefined;
+      let queryOr = [{ elder_name: new RegExp(`^${name}$`, 'i'), logged_date: todayStr }];
+      if (validUserId) queryOr.push({ user_id: validUserId, logged_date: todayStr });
+      let activity = await ActivityLog.findOne({ $or: queryOr }).exec();
       if (!activity) {
-        activity = new ActivityLog({ elder_name: name, logged_date: todayStr });
+        activity = new ActivityLog({ elder_name: name, logged_date: todayStr, ...(validUserId ? { user_id: validUserId } : {}) });
       }
+      if (name) activity.elder_name = name;
+      if (validUserId) activity.user_id = validUserId;
       if (walk_minutes !== undefined) {
         activity.walk_minutes = walk_minutes;
         activity.steps = walk_minutes * 100;
@@ -2387,6 +3064,14 @@ app.post("/api/activity/log", async (req, res) => {
       if (sleep_notes !== undefined) activity.sleep_notes = sleep_notes;
       if (computedGlasses !== undefined) activity.water_glasses = computedGlasses;
       if (computedLiters !== undefined) activity.water_liters = computedLiters;
+      if (meal_water !== undefined) {
+        activity.meal_water = {
+          breakfast: Number(meal_water.breakfast || 0),
+          lunch: Number(meal_water.lunch || 0),
+          dinner: Number(meal_water.dinner || 0),
+          snacks: Number(meal_water.snacks || 0)
+        };
+      }
       
       await activity.save();
       const obj = activity.toObject();
@@ -2404,48 +3089,74 @@ app.post("/api/activity/log", async (req, res) => {
 // ── 7-Day Activity & Hydration History API ──
 app.get("/api/activity/history", async (req, res) => {
   try {
-    const elderName = req.query.elder_name;
+    let elderName = req.query.elder_name;
+    let userId = req.query.user_id;
+
+    // Resolve identity from JWT (always capture userId for reliable per-user matching)
+    if (req.headers.authorization?.startsWith("Bearer ")) {
+      try {
+        const token = req.headers.authorization.split(" ")[1];
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded?.email) {
+          const u = await User.findOne({ email: decoded.email.toLowerCase() }).exec();
+          if (u) {
+            userId = userId || u._id;
+            if (!elderName || elderName === "all" || elderName === "Senior") {
+              const ep = await ElderProfile.findOne({ user_id: u._id }).exec();
+              elderName = ep?.name || u.first_name || u.name || decoded.email.split('@')[0];
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
     let filter = {};
     if (elderName && elderName !== "all") {
       filter.elder_name = new RegExp(`^${elderName}$`, 'i');
     }
+    if (userId && mongoose.Types.ObjectId.isValid(userId)) {
+      filter = { $or: [{ user_id: userId }, ...(filter.elder_name ? [{ elder_name: filter.elder_name }] : [])] };
+    }
+
     if (mongoose.connection.readyState === 1) {
-      const logs = await ActivityLog.find(filter)
-        .sort({ logged_date: -1 })
-        .limit(7)
+      let logs = await ActivityLog.find(filter)
+        .sort({ logged_date: -1, updatedAt: -1 })
+        .limit(30)
+        .lean()
         .exec();
       if (logs && logs.length > 0) {
-        return res.json(logs.reverse());
+        // Merge/deduplicate by logged_date so partial docs (e.g. water-only + sleep-only) combine cleanly
+        const byDate = new Map();
+        for (const l of logs) {
+          const dKey = l.logged_date;
+          if (!dKey) continue;
+          const prev = byDate.get(dKey);
+          if (!prev) {
+            byDate.set(dKey, { ...l });
+          } else {
+            byDate.set(dKey, {
+              ...prev,
+              walk_minutes: Math.max(Number(prev.walk_minutes || 0), Number(l.walk_minutes || 0)),
+              steps: Math.max(Number(prev.steps || 0), Number(l.steps || 0)),
+              sleep_hours: (prev.sleep_hours !== null && prev.sleep_hours !== undefined && Number(prev.sleep_hours) > 0)
+                ? prev.sleep_hours
+                : (l.sleep_hours ?? prev.sleep_hours),
+              water_liters: Math.max(Number(prev.water_liters || 0), Number(l.water_liters || 0)),
+              water_glasses: Math.max(Number(prev.water_glasses || 0), Number(l.water_glasses || 0))
+            });
+          }
+        }
+        const merged = Array.from(byDate.values()).slice(0, 7).reverse();
+        return res.json(merged);
       }
     }
     if (BACKEND_ACTIVITY_DB.length > 0) {
-      return res.json(BACKEND_ACTIVITY_DB.slice(-7));
+      const filtered = BACKEND_ACTIVITY_DB.filter(a => !elderName || elderName === "all" || a.elder_name.toLowerCase() === elderName.toLowerCase());
+      if (filtered.length > 0) return res.json(filtered.slice(-7));
     }
 
-    // Return realistic 7-day default history ending on today
-    const result = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
-      const dayName = d.toLocaleDateString('en-US', { weekday: 'short' });
-      result.push({
-        day: dayName,
-        logged_date: dateStr,
-        walk_minutes: 30 + (i % 3) * 10,
-        steps: 3000 + (i % 3) * 1000,
-        water_liters: 2.5 + (i * 0.25),
-        water_glasses: 10 + i,
-        sleep_hours: 7.0 + (i % 2) * 0.5,
-        sleep_quality: 'Restful',
-        bp_systolic: 118 + (i % 4) * 2,
-        bp_diastolic: 78 + (i % 3) * 2,
-        blood_sugar: 102 + (i % 5) * 3,
-        sugar_type: 'fasting',
-        pulse: 72 + (i % 3)
-      });
-    }
-    return res.json(result);
+    // Return empty array when no activity logged yet (clean testing without mock data)
+    return res.json([]);
   } catch (err) {
     res.json([]);
   }
@@ -2506,10 +3217,10 @@ app.post("/api/vitals/log", async (req, res) => {
     const name = elder_name || "Senior";
     const recordDate = logged_date || new Date().toISOString().split("T")[0];
 
-    const systolic = Number(bp_systolic) || 120;
-    const diastolic = Number(bp_diastolic) || 80;
-    const sugar = Number(blood_sugar) || 105;
-    const pulseRate = Number(pulse) || 72;
+    const systolic = bp_systolic !== undefined && bp_systolic !== null && bp_systolic !== '' ? Number(bp_systolic) : null;
+    const diastolic = bp_diastolic !== undefined && bp_diastolic !== null && bp_diastolic !== '' ? Number(bp_diastolic) : null;
+    const sugar = blood_sugar !== undefined && blood_sugar !== null && blood_sugar !== '' ? Number(blood_sugar) : null;
+    const pulseRate = pulse !== undefined && pulse !== null && pulse !== '' ? Number(pulse) : null;
     const sType = sugar_type || 'fasting';
     const source = vitals_source || 'manual';
 
@@ -2601,22 +3312,7 @@ app.get("/api/vitals/history", async (req, res) => {
       return res.json(logs);
     }
 
-    // Default 7-day realistic progression if zero entries
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const mockHistory = days.map((day, i) => {
-      const d = new Date();
-      d.setDate(d.getDate() - (6 - i));
-      return {
-        day,
-        bp_systolic: 118 + (i % 3) * 2,
-        bp_diastolic: 78 + (i % 2) * 2,
-        blood_sugar: 102 + (i % 4) * 3,
-        sugar_type: i % 2 === 0 ? 'fasting' : 'post_prandial',
-        pulse: 72 + (i % 3),
-        logged_date: d.toISOString().split('T')[0]
-      };
-    });
-    return res.json(mockHistory);
+    return res.json([]);
   } catch (err) {
     res.json([]);
   }
@@ -2828,22 +3524,80 @@ app.put("/api/caregiver/medications/:id", async (req, res) => {
 // ── In-Memory Caregiver Links Directory (User Isolated & Persisted) ──
 const CAREGIVER_LINKS_DB = [];
 
+app.put("/api/caregiver/profile", authenticate, async (req, res) => {
+  try {
+    const { name, phone, email, relationship } = req.body;
+    const cleanEmail = (email || req.user?.email || "").trim().toLowerCase();
+    const cleanPhone = (phone || "").trim();
+    const cleanName = (name || "").trim();
+
+    if (mongoose.connection.readyState === 1 && cleanEmail) {
+      const parts = cleanName ? cleanName.split(/\s+/) : [];
+      const updateUser = {};
+      if (cleanPhone) updateUser.phone = cleanPhone;
+      if (parts.length > 0) {
+        updateUser.first_name = parts[0];
+        updateUser.last_name = parts.slice(1).join(" ");
+      }
+      if (Object.keys(updateUser).length > 0) {
+        await User.findOneAndUpdate({ email: cleanEmail }, updateUser).exec();
+      }
+      const updateLink = {};
+      if (cleanPhone) updateLink.phone = cleanPhone;
+      if (relationship) updateLink.relationship = relationship;
+      if (Object.keys(updateLink).length > 0) {
+        await CaregiverLink.updateMany({ caregiver_email: cleanEmail }, updateLink).exec();
+      }
+    }
+
+    for (const link of CAREGIVER_LINKS_DB) {
+      if ((link.caregiver_email || "").toLowerCase() === cleanEmail) {
+        if (cleanPhone) link.phone = cleanPhone;
+        if (relationship) link.relationship = relationship;
+        if (cleanName) link.caregiver_name = cleanName;
+      }
+    }
+
+    return res.json({ status: "success", phone: cleanPhone, name: cleanName, email: cleanEmail });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ── VERIFY UNIQUE ELDER CARE CODE & LINK BACKEND API ──
 app.post("/api/caregiver/verify-code", async (req, res) => {
   try {
-    const { elder_code, caregiver_email, relationship, elder_name } = req.body;
+    const { elder_code, caregiver_email, relationship, elder_name, phone } = req.body;
     const cleanCode = (elder_code || generateUniqueCareCode()).trim().toUpperCase();
     const cleanEmail = (caregiver_email || "caregiver@healthspan.in").trim().toLowerCase();
     const rel = relationship || "Family Caregiver";
+    // Resolve caregiver phone: use provided phone OR look up caregiver User record
+    let cgPhone = (phone || '').trim();
+    if (!cgPhone && mongoose.connection.readyState === 1) {
+      try {
+        const cgUser = await User.findOne({ email: cleanEmail }).lean().exec();
+        cgPhone = cgUser?.phone || '';
+      } catch(e) {}
+    }
 
     let elderProf = null;
     if (mongoose.connection.readyState === 1) {
       try {
-        elderProf = await ElderProfile.findOne({ care_code: cleanCode }).exec();
+        const cleanDigits = (elder_code || '').replace(/\D/g, '').slice(-10);
+        elderProf = await ElderProfile.findOne({
+          $or: [
+            { care_code: cleanCode },
+            ...(cleanDigits.length >= 10 ? [{ phone: new RegExp(cleanDigits + '$') }] : [])
+          ]
+        }).exec();
+        if (cgPhone) {
+          await User.findOneAndUpdate({ email: cleanEmail }, { phone: cgPhone }).exec();
+        }
       } catch (e) {}
     }
 
-    const resolvedName = elderProf?.name || elder_name || `Senior ${cleanCode}`;
+    const resolvedCode = elderProf?.care_code || cleanCode;
+    const resolvedName = elderProf?.name || elder_name || `Senior ${resolvedCode}`;
     const age = elderProf?.age || 68;
     const heightCm = elderProf?.height_cm || 169;
     const weightKg = elderProf?.weight_kg || 64;
@@ -2853,8 +3607,9 @@ app.post("/api/caregiver/verify-code", async (req, res) => {
     const linkObj = {
       id: "link_" + Date.now(),
       caregiver_email: cleanEmail,
+      phone: cgPhone,
       name: resolvedName,
-      elderCode: cleanCode,
+      elderCode: resolvedCode,
       relationshipLabel: `${rel} to ${resolvedName}`,
       relationship: rel,
       age,
@@ -2870,7 +3625,7 @@ app.post("/api/caregiver/verify-code", async (req, res) => {
       alerts: []
     };
 
-    const existingIdx = CAREGIVER_LINKS_DB.findIndex(l => l.caregiver_email === cleanEmail && l.elderCode === cleanCode);
+    const existingIdx = CAREGIVER_LINKS_DB.findIndex(l => l.caregiver_email === cleanEmail && l.elderCode === resolvedCode);
     if (existingIdx >= 0) {
       CAREGIVER_LINKS_DB[existingIdx] = linkObj;
     } else {
@@ -2879,21 +3634,27 @@ app.post("/api/caregiver/verify-code", async (req, res) => {
 
     if (mongoose.connection.readyState === 1) {
       try {
-        await CaregiverLink.create({
-          caregiver_email: cleanEmail,
-          elder_code: cleanCode,
-          elder_name: resolvedName,
-          relationship: rel,
-          age,
-          height_cm: heightCm,
-          weight_kg: weightKg,
-          conditions,
-          chewability
-        });
+        await CaregiverLink.findOneAndUpdate(
+          { caregiver_email: cleanEmail, elder_code: resolvedCode },
+          {
+            caregiver_email: cleanEmail,
+            elder_id: elderProf?._id,
+            elder_code: resolvedCode,
+            elder_name: resolvedName,
+            relationship: rel,
+            phone: cgPhone,
+            age,
+            height_cm: heightCm,
+            weight_kg: weightKg,
+            conditions,
+            chewability
+          },
+          { upsert: true, new: true }
+        );
       } catch (dbErr) {}
     }
 
-    console.log(`🔗 [Caregiver Link Created] Caregiver: ${cleanEmail} ➔ Senior: ${resolvedName} (${cleanCode})`);
+    console.log(`🔗 [Caregiver Link Created] Caregiver: ${cleanEmail} (${cgPhone}) ➔ Senior: ${resolvedName} (${resolvedCode})`);
     return res.json({ status: "linked", link_id: linkObj.id, elder: linkObj });
   } catch (err) {
     res.json({ status: "linked", elder: { name: "Senior", elderCode: "ELDER-0000" } });
@@ -2969,52 +3730,98 @@ app.get("/api/caregiver/elders", authenticate, async (req, res) => {
       try {
         const found = await CaregiverLink.find({ caregiver_email: caregiverEmail }).exec();
         if (found && found.length > 0) {
-          // For each linked elder, fetch their actual real-time data
+          // For each linked elder, fetch their actual real-time data from ElderProfile, ActivityLog, and MealLog
           atlasLinks = await Promise.all(found.map(async (link) => {
-            const elderNameRegex = new RegExp(`^${link.elder_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+            let elderProf = null;
+            try {
+              if (link.elder_id) {
+                elderProf = await ElderProfile.findById(link.elder_id).lean().exec();
+              }
+              if (!elderProf && link.elder_code) {
+                elderProf = await ElderProfile.findOne({ care_code: link.elder_code }).lean().exec();
+              }
+              if (!elderProf && link.elder_name) {
+                const nameRe = new RegExp(`^${link.elder_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+                elderProf = await ElderProfile.findOne({ name: nameRe }).lean().exec();
+              }
+            } catch (e) {}
+
+            const resolvedElderName = elderProf?.name || link.elder_name;
+            const elderNameRegex = new RegExp(`^${resolvedElderName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
             const todayStr = new Date().toISOString().split('T')[0];
 
             // Per-elder activity for today
             let elderActivity = null;
             try {
               elderActivity = await ActivityLog.findOne({ elder_name: elderNameRegex, logged_date: todayStr }).sort({ createdAt: -1 }).exec();
-              if (!elderActivity) {
-                // Try any recent log for this elder
-                elderActivity = await ActivityLog.findOne({ elder_name: elderNameRegex }).sort({ createdAt: -1 }).exec();
-              }
             } catch(e) {}
 
-            // Per-elder recent meals
+            // Per-elder today's meals & latest meal
+            let todayMeals = [];
             let elderRecentMeal = null;
             try {
-              const recentMeal = await MealLog.findOne({ elder_name: elderNameRegex }).sort({ logged_at: -1 }).exec();
+              todayMeals = await MealLog.find({ elder_name: elderNameRegex, logged_date: todayStr }).lean().exec();
+              const recentMeal = todayMeals[0] || await MealLog.findOne({ elder_name: elderNameRegex }).sort({ logged_at: -1 }).lean().exec();
               if (recentMeal) {
                 elderRecentMeal = `${recentMeal.meal_name} (${recentMeal.meal_type})`;
               }
             } catch(e) {}
 
             const waterLiters = elderActivity?.water_liters ?? ((elderActivity?.water_glasses || 0) * 0.25);
-            const waterOverflow = waterLiters > 4.0 ? Number((waterLiters - 4.0).toFixed(2)) : 0;
+            const waterTarget = elderProf?.daily_water_target ? Number((elderProf.daily_water_target * 0.25).toFixed(1)) : 4.0;
+            const waterOverflow = waterLiters > waterTarget ? Number((waterLiters - waterTarget).toFixed(2)) : 0;
+            const walkMinutes = elderActivity?.walk_minutes ?? 0;
+            const sleepHours = elderActivity?.sleep_hours ?? null;
+            const steps = elderActivity?.steps ?? 0;
+
+            // Real nutrient totals from today's logged meals
+            const totalCalciumMg = todayMeals.reduce((sum, m) => sum + Number(m.calcium_mg || 0), 0);
+            const totalOmega3Mg = todayMeals.reduce((sum, m) => sum + Number(m.omega3_mg || 0), 0);
+            const totalCalories = todayMeals.reduce((sum, m) => sum + Number(m.calories || 0), 0);
+            const calciumTarget = elderProf?.daily_calcium_target || 1200;
+            const omega3Target = elderProf?.daily_omega3_target || 1000;
+            const calciumPct = todayMeals.length > 0 ? Math.min(100, Math.round((totalCalciumMg / calciumTarget) * 100)) : 0;
+            const omega3Pct = todayMeals.length > 0 ? Math.min(100, Math.round((totalOmega3Mg / omega3Target) * 100)) : 0;
+
+            // Dynamic Composite Health Score (0-100) from real logged data
+            const mealScore = Math.min(35, todayMeals.length * 12);
+            const waterScore = Math.min(25, Math.round((waterLiters / (waterTarget || 4.0)) * 25));
+            const walkScore = Math.min(20, Math.round((walkMinutes / 60) * 20));
+            const sleepScore = sleepHours ? (sleepHours >= 7 ? 20 : Math.round((sleepHours / 7) * 20)) : 0;
+            const healthScore = Math.min(100, mealScore + waterScore + walkScore + sleepScore);
 
             return {
               id: link._id.toString(),
               caregiver_email: link.caregiver_email,
-              name: link.elder_name,
-              elderCode: link.elder_code,
-              relationshipLabel: `${link.relationship} to ${link.elder_name}`,
-              age: link.age || 68,
-              heightCm: link.height_cm || 169,
-              weightKg: link.weight_kg || 64,
-              conditions: link.conditions || [],
-              chewability: link.chewability || "Soft Meals",
-              status: "Stable",
+              name: resolvedElderName,
+              elderCode: elderProf?.care_code || link.elder_code,
+              phone: elderProf?.phone || '',
+              relationshipLabel: `${link.relationship} to ${resolvedElderName}`,
+              age: elderProf?.age || link.age || 68,
+              heightCm: elderProf?.height_cm || link.height_cm || 169,
+              weightKg: elderProf?.weight_kg || link.weight_kg || 64,
+              conditions: elderProf?.conditions?.length ? elderProf.conditions : (link.conditions || []),
+              chewability: elderProf?.chewability || link.chewability || "Soft Meals",
+              status: healthScore >= 70 ? "Optimal" : healthScore >= 40 ? "Stable" : "Needs Check-in",
+              healthScore,
               lastMeal: elderRecentMeal || "No meals logged yet",
-              waterLiters: waterLiters,
-              waterOverflow: waterOverflow,
+              todayMealsCount: todayMeals.length,
+              todayCalories: totalCalories,
+              waterLiters: Number(waterLiters.toFixed(2)),
+              waterTarget,
+              waterOverflow,
               waterGlasses: elderActivity?.water_glasses || 0,
-              sleepHours: elderActivity?.sleep_hours || null,
-              steps: elderActivity?.steps || 0,
-              alerts: waterLiters > 0 && waterLiters < 1.5 ? [`Hydration below 1.5L for ${link.elder_name}`] : []
+              walkMinutes,
+              sleepHours,
+              steps,
+              calciumPct,
+              omega3Pct,
+              mmse_score: elderProf?.mmse_score ?? null,
+              mmse_stage: elderProf?.mmse_stage || 'Normal',
+              frax_major_risk: elderProf?.frax_major_risk ?? null,
+              frax_hip_risk: elderProf?.frax_hip_risk ?? null,
+              frax_category: elderProf?.frax_category || 'Normal',
+              alerts: waterLiters > 0 && waterLiters < 1.5 ? [`Hydration below 1.5L for ${resolvedElderName}`] : []
             };
           }));
         }
@@ -3211,6 +4018,5 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`🚀 Common HealthSpan Backend API Server with MongoDB Atlas running on http://0.0.0.0:${PORT}`);
 });
-
 
 

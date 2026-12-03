@@ -339,6 +339,10 @@ export default function PaperClinicalAssessmentForm() {
 
       const res = await clinicalAssessmentApi.submitAssessment(payload);
       setResultData(res.data);
+      const userKey = (user?.email || user?.id || 'senior').toLowerCase();
+      localStorage.setItem(`clinical_assessment_${userKey}`, JSON.stringify(payload));
+      localStorage.setItem('clinical_assessment', JSON.stringify(payload));
+      window.dispatchEvent(new Event('healthspan:sync'));
       setActiveTab(5);
     } catch (err) {
       console.error('Assessment submission error:', err);

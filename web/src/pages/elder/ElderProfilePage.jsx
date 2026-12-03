@@ -4,7 +4,8 @@ import MobileLayout from '../../components/MobileLayout';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
-import { profileApi } from '../../services/api';
+import api, { profileApi } from '../../services/api';
+import { getElderAvatar, getElderFallback, getElderGender } from '../../utils/avatarHelper';
 import {
   User, Phone, Lock, Heart, Shield, Sparkles, CheckCircle2,
   Save, KeyRound, AlertCircle, Eye, EyeOff, Scale, Ruler,
@@ -52,22 +53,26 @@ export default function ElderProfilePage() {
   const [showPin, setShowPin] = useState(false);
 
   // Form State
-  const [formData, setFormData] = useState({
-    name: user?.name || (user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : ''),
-    phone: user?.phone || '',
-    pin: user?.pin || '',
-    careCode: user?.care_code || '',
-    age: 65,
-    gender: 'Female',
-    heightCm: 160,
-    weightKg: 60,
-    conditions: ['Diabetes', 'Digestion'],
-    chewability: 'Soft Meals',
-    regionalCuisine: 'Pan-Indian Balanced',
-    dietType: 'Vegetarian',
-    fastingRoutine: 'None',
-    caregiverName: '',
-    caregiverPhone: ''
+  const [formData, setFormData] = useState(() => {
+    const initialName = user?.name || (user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : '');
+    const initialGender = user?.gender || getElderGender(null, initialName, user?.email);
+    return {
+      name: initialName,
+      phone: user?.phone || '',
+      pin: user?.pin || '',
+      careCode: user?.care_code || '',
+      age: user?.age || 68,
+      gender: initialGender,
+      heightCm: 160,
+      weightKg: 60,
+      conditions: ['Diabetes', 'Digestion'],
+      chewability: 'Soft Meals',
+      regionalCuisine: 'Pan-Indian Balanced',
+      dietType: 'Vegetarian',
+      fastingRoutine: 'None',
+      caregiverName: '',
+      caregiverPhone: ''
+    };
   });
 
   // Load existing profile from backend + localStorage on mount
@@ -228,6 +233,17 @@ export default function ElderProfilePage() {
         care_code: formData.careCode
       });
 
+      // Also link caregiver phone in /api/elder/care-team if provided
+      if (formData.caregiverPhone && formData.caregiverPhone.trim()) {
+        await api.post('/api/elder/care-team', {
+          name: formData.caregiverName || 'Primary Caregiver',
+          phone: formData.caregiverPhone.trim(),
+          relationship: 'Family Caregiver',
+          elder_code: formData.careCode,
+          elder_name: formData.name
+        }).catch(() => {});
+      }
+
       // 4. Dispatch sync event
       window.dispatchEvent(new Event('healthspan:sync'));
       setSuccessMsg('Profile and 4-digit PIN updated successfully!');
@@ -256,8 +272,15 @@ export default function ElderProfilePage() {
               <ArrowLeft className="w-5 h-5" />
             </button>
             <div className="relative">
-              <div className="w-16 h-16 rounded-3xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center text-white text-2xl font-black shadow-lg shadow-emerald-500/25">
-                {formData.name.charAt(0)}
+              <div className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-emerald-500/40 p-0.5 bg-emerald-50 shrink-0 shadow-lg shadow-emerald-500/25">
+                <img
+                  src={getElderAvatar(formData.gender, formData.name, user?.email)}
+                  alt="Senior Profile Avatar"
+                  className="w-full h-full object-cover rounded-xl"
+                  onError={(e) => {
+                    e.target.src = getElderFallback(formData.gender, formData.name, user?.email);
+                  }}
+                />
               </div>
               <div className="absolute -bottom-1 -right-1 w-5 h-5 bg-emerald-500 border-2 border-white dark:border-slate-900 rounded-full flex items-center justify-center text-white" title="Active Senior">
                 <Check className="w-3 h-3" />

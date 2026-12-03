@@ -136,7 +136,7 @@ export default function DailyWisdomRemedyModal({
                 </span>
               </div>
               <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-tight">
-                {timeGreeting}, {elderName} ji!
+                {timeGreeting}, {elderName}!
               </h2>
             </div>
           </div>

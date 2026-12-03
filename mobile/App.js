@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView, StatusBar, Platform } from 'react-native';
 import SafeIcon from './src/components/SafeIcon';
+import { setAuthToken } from './src/services/api';
 
 // Screen Imports
 import LoginScreen from './src/screens/LoginScreen';
@@ -21,6 +22,7 @@ export default function App() {
   }
 
   const handleLogout = () => {
+    setAuthToken(null);
     setUser(null);
     setCurrentTab('Home');
   };
@@ -40,11 +42,11 @@ export default function App() {
       case 'DietPlan':
         return <ElderDietPlanScreen navigation={{ navigate: setCurrentTab }} />;
       case 'VoiceLog':
-        return <ElderVoiceLogScreen navigation={{ navigate: setCurrentTab }} />;
+        return <ElderVoiceLogScreen user={user} navigation={{ navigate: setCurrentTab }} />;
       case 'CareTeam':
         return <ElderCareTeamScreen navigation={{ navigate: setCurrentTab }} />;
       default:
-        return <ElderHomeScreen navigation={{ navigate: setCurrentTab }} />;
+        return <ElderHomeScreen user={user} navigation={{ navigate: setCurrentTab }} />;
     }
   };
 

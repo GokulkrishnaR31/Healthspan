@@ -160,13 +160,13 @@ export default function Register() {
         {/* ── Top Language Selector Bar ── */}
         <div className="flex items-center justify-between gap-2 p-2 px-3 bg-slate-50/90 rounded-2xl border border-slate-200/70">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700 min-w-0">
-            <Globe className="w-4 h-4 text-[#006b5f] shrink-0" />
+            <Globe className="w-4 h-4 text-[#059669] shrink-0" />
             <span className="truncate">{t('auth.selectLanguage', 'Language / மொழி')}</span>
           </div>
           <select
             value={langCode}
             onChange={(e) => setLangCode(e.target.value)}
-            className="bg-white border border-slate-200 focus:border-[#006b5f] focus:ring-2 focus:ring-emerald-500/20 rounded-xl px-3 py-1.5 text-xs font-black text-[#006b5f] outline-none cursor-pointer hover:bg-slate-50 transition-all shadow-2xs shrink-0"
+            className="bg-white border border-slate-200 focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/20 rounded-xl px-3 py-1.5 text-xs font-black text-[#059669] outline-none cursor-pointer hover:bg-slate-50 transition-all shadow-2xs shrink-0"
           >
             {languages.map((l) => (
               <option key={l.code} value={l.code}>{l.label}</option>
@@ -176,13 +176,12 @@ export default function Register() {
 
         {/* Header */}
         <div className="text-center flex flex-col items-center">
-          <div className="relative group/badge cursor-pointer mb-2">
-            <div className="absolute -inset-1 bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full blur-md opacity-40 group-hover/badge:opacity-90 transition-opacity duration-300 animate-pulse" />
-            <div className="relative w-12 h-12 rounded-full bg-[#006b5f] flex items-center justify-center shadow-lg shadow-[#006b5f]/30 text-white transform group-hover/badge:scale-105 transition-transform duration-300">
-              <HeartPulse className="w-6 h-6 stroke-[2.5]" />
-            </div>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#005a4e] tracking-tight">{t('auth.registerBtn', 'Create Account')}</h1>
+          <img
+            src="/logo.png"
+            alt="HealthSpan — Live Healthy • Age Happily"
+            className="h-16 sm:h-20 w-auto object-contain mx-auto mb-1 drop-shadow-xs select-none"
+          />
+          <h1 className="text-xl sm:text-2xl font-extrabold text-[#047857] tracking-tight">{t('auth.registerBtn', 'Create Account')}</h1>
           <p className="text-xs sm:text-sm text-slate-500 font-semibold mt-0.5">{t('auth.portalSubtitle', 'Join HealthSpan Senior Care Network')}</p>
         </div>
 
@@ -319,7 +318,7 @@ export default function Register() {
                 onClick={() => setRole('elder')}
                 className={`py-3 px-3 rounded-2xl font-extrabold text-xs border-2 transition-all cursor-pointer flex items-center justify-center gap-2 min-w-0 ${
                   role === 'elder'
-                    ? 'bg-emerald-50/90 text-[#006b5f] border-[#006b5f] shadow-xs scale-[1.01]'
+                    ? 'bg-emerald-50/90 text-[#059669] border-[#059669] shadow-xs scale-[1.01]'
                     : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
                 }`}
               >
@@ -331,7 +330,7 @@ export default function Register() {
                 onClick={() => setRole('caregiver')}
                 className={`py-3 px-3 rounded-2xl font-extrabold text-xs border-2 transition-all cursor-pointer flex items-center justify-center gap-2 min-w-0 ${
                   role === 'caregiver'
-                    ? 'bg-emerald-50/90 text-[#006b5f] border-[#006b5f] shadow-xs scale-[1.01]'
+                    ? 'bg-emerald-50/90 text-[#059669] border-[#059669] shadow-xs scale-[1.01]'
                     : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
                 }`}
               >
@@ -346,7 +345,7 @@ export default function Register() {
             <button
               type="submit"
               disabled={loading}
-              className="relative w-full min-h-[50px] bg-[#006b5f] hover:bg-[#00574d] text-white rounded-xl font-bold text-sm shadow-md transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
+              className="relative w-full min-h-[50px] bg-[#059669] hover:bg-[#047857] text-white rounded-xl font-bold text-sm shadow-md transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
             >
               {loading ? (
                 <>
@@ -363,7 +362,7 @@ export default function Register() {
 
         <div className="text-center text-xs text-slate-500 font-medium pt-1">
           {t('auth.alreadyHaveAccount', 'Already have an account?')}{' '}
-          <Link to="/login" className="text-[#006b5f] font-bold hover:underline hover:text-emerald-700 transition-colors">
+          <Link to="/login" className="text-[#059669] font-bold hover:underline hover:text-emerald-700 transition-colors">
             {t('auth.signInHere', 'Sign In')}
           </Link>
         </div>

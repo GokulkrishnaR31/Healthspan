@@ -17,6 +17,14 @@ export default function AdminDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
 
+  // Real-Time SMS Dispatches & Gateway Testing State
+  const [dispatchedAlerts, setDispatchedAlerts] = useState([]);
+  const [testPhone, setTestPhone] = useState('+91 98765 43210');
+  const [testMessage, setTestMessage] = useState('HealthSpan Test Alert: Medication reminder scheduled for 2:00 PM.');
+  const [testType, setTestType] = useState('Medication Reminder');
+  const [smsSending, setSmsSending] = useState(false);
+  const [smsResult, setSmsResult] = useState(null);
+
   // New Food Form State
   const [newFoodName, setNewFoodName] = useState('');
   const [newFoodCategory, setNewFoodCategory] = useState('Breakfast');
@@ -61,6 +69,14 @@ export default function AdminDashboard() {
             { id: 5, name: "Deep Fried Samosa", category: "Evening Snacks", calories: 340, protein_g: 4, carbs_g: 38, fat_g: 18, gi: "High (GI 75)", status: "🍟 Fast Food (-15 Pts)" },
           ]);
         }
+
+        // 3. Load Real-Time Dispatched SMS Alerts
+        try {
+          const alertsRes = await api.get('/api/dispatched-alerts');
+          if (alertsRes?.data && Array.isArray(alertsRes.data)) {
+            setDispatchedAlerts(alertsRes.data);
+          }
+        } catch (e) {}
       } finally {
         setLoading(false);
       }
@@ -96,6 +112,37 @@ export default function AdminDashboard() {
     f.category.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const handleSendTestSMS = async (e) => {
+    e.preventDefault();
+    if (!testPhone || !testMessage) return;
+    try {
+      setSmsSending(true);
+      setSmsResult(null);
+      const res = await api.post('/api/send-sms', {
+        phone: testPhone,
+        message: testMessage,
+        alert_type: testType,
+        elder_name: 'Test Senior'
+      });
+      setSmsResult({
+        success: true,
+        data: res?.data || { status: 'submitted' }
+      });
+      // Refresh alert logs
+      const alertsRes = await api.get('/api/dispatched-alerts');
+      if (alertsRes?.data && Array.isArray(alertsRes.data)) {
+        setDispatchedAlerts(alertsRes.data);
+      }
+    } catch (err) {
+      setSmsResult({
+        success: false,
+        error: err.response?.data?.error || err.message || 'SMS Dispatch failed'
+      });
+    } finally {
+      setSmsSending(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-['Outfit'] pb-16">
       {/* Admin Top Navigation Bar */}
@@ -116,13 +163,38 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          <button
-            onClick={handleLogout}
-            className="p-2.5 rounded-xl bg-slate-800 text-slate-400 hover:text-rose-400 border border-slate-700 transition-colors cursor-pointer"
-            title="Sign Out"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={async () => {
+                if (window.confirm("⚠️ ARE YOU SURE? This will permanently wipe all registered seniors, caregivers, meal logs, vitals, and clear your browser cache so you can test completely fresh!")) {
+                  try {
+                    await api.post('/api/admin/reset-database');
+                    // Wipe all localStorage keys except theme
+                    const theme = localStorage.getItem('theme');
+                    localStorage.clear();
+                    sessionStorage.clear();
+                    if (theme) localStorage.setItem('theme', theme);
+                    alert("✅ System & Database Completely Reset! Only Admin preserved. Redirecting to register page...");
+                    window.location.href = '/register';
+                  } catch (e) {
+                    alert("Error resetting database: " + e.message);
+                  }
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+              title="Wipe all users, meals, vitals and reset database"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Full System Reset</span>
+            </button>
+            <button
+              onClick={handleLogout}
+              className="p-2.5 rounded-xl bg-slate-800 text-slate-400 hover:text-rose-400 border border-slate-700 transition-colors cursor-pointer"
+              title="Sign Out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -440,36 +512,147 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* ── TAB 4: SAFETY DISPATCHES LOG ── */}
+        {/* ── TAB 4: SAFETY DISPATCHES & SMS GATEWAY ── */}
         {activeTab === 'alerts' && (
           <div className="space-y-6 animate-in fade-in duration-200">
+            {/* Live Android SIM SMS Gateway Test Console */}
             <div className="p-6 bg-slate-900 border border-slate-800 rounded-3xl space-y-4 shadow-xl">
-              <h3 className="text-base font-black text-white flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-rose-400" /> Dispatched Caregiver SMS & WhatsApp Safety Log
-              </h3>
-
-              <div className="space-y-3">
-                {[
-                  { type: '🍟 Fast Food Warning', senior: 'Senior Patient', recipient: '+91 98765 43210', detail: 'Consumed Samosa (340 kcal, 18g Fat). Penalty: -15 Pts', time: '10:33 AM', status: 'Delivered ✓' },
-                  { type: '🕉️ Fasting Protocol', senior: 'Senior Patient', recipient: '+91 98765 43210', detail: 'Elder declared Fasting. Low glycemic liquids recommended.', time: '08:15 AM', status: 'Delivered ✓' },
-                  { type: '💧 Low Hydration Alert', senior: 'Senior Patient', recipient: '+91 98765 43210', detail: 'Water intake < 4 glasses. Recommended warm buttermilk.', time: 'Yesterday', status: 'Delivered ✓' },
-                ].map((log, idx) => (
-                  <div key={idx} className="p-4 bg-slate-950 rounded-2xl border border-slate-800 flex items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-extrabold text-white">{log.type}</span>
-                        <span className="text-[10px] font-bold text-slate-400 bg-slate-800 px-2 py-0.5 rounded-md">Senior: {log.senior}</span>
-                      </div>
-                      <p className="text-slate-300 font-medium">{log.detail}</p>
-                      <p className="text-[10px] text-slate-500">Recipient: {log.recipient} • Sent at {log.time}</p>
-                    </div>
-
-                    <span className="px-3 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-xl font-extrabold shrink-0">
-                      {log.status}
-                    </span>
-                  </div>
-                ))}
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <h3 className="text-base font-black text-white flex items-center gap-2">
+                    <Phone className="w-5 h-5 text-emerald-400" /> Android SIM SMS Gateway • Live Tester & Dispatcher
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Dispatches real SMS using your connected Android Phone's SIM card via Termux HTTP Gateway. Zero SMS costs!
+                  </p>
+                </div>
+                <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  Android Termux Active
+                </span>
               </div>
+
+              <form onSubmit={handleSendTestSMS} className="p-4 bg-slate-950 rounded-2xl border border-slate-800 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-extrabold text-slate-400 mb-1">Recipient Mobile Number</label>
+                    <input
+                      type="text"
+                      value={testPhone}
+                      onChange={(e) => setTestPhone(e.target.value)}
+                      placeholder="+91 98765 43210"
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white font-mono focus:outline-hidden focus:border-indigo-500"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-extrabold text-slate-400 mb-1">Alert Scenario / Classification</label>
+                    <select
+                      value={testType}
+                      onChange={(e) => setTestType(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:outline-hidden focus:border-indigo-500"
+                    >
+                      <option value="Medication Reminder">💊 Medication Reminder</option>
+                      <option value="Missed Check-in Alert">⚠️ Missed Check-in Alert</option>
+                      <option value="Emergency Alert">🚨 Emergency Alert (SOS)</option>
+                      <option value="Daily Health Summary">📊 Daily Health Summary</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-1 flex items-end">
+                    <button
+                      type="submit"
+                      disabled={smsSending}
+                      className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md shadow-emerald-600/30"
+                    >
+                      {smsSending ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Dispatching...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>Dispatch Test SMS</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-extrabold text-slate-400 mb-1">SMS Message Content</label>
+                  <textarea
+                    rows={2}
+                    value={testMessage}
+                    onChange={(e) => setTestMessage(e.target.value)}
+                    placeholder="Enter message text..."
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:outline-hidden focus:border-indigo-500 font-sans"
+                    required
+                  />
+                </div>
+
+                {/* Status Indicator & Response Feedback */}
+                {smsResult && (
+                  <div className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                    smsResult.success
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                  }`}>
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold">
+                        {smsResult.success ? '✅ SMS Dispatch Submitted' : '❌ SMS Dispatch Notice'}
+                      </span>
+                      <span className="text-[11px] opacity-80">
+                        {smsResult.success
+                          ? `Status: ${smsResult.data.delivery_state || smsResult.data.status} • Carrier: ${smsResult.data.service || 'Android SIM'}`
+                          : smsResult.error}
+                      </span>
+                    </div>
+                    {smsResult.success && (
+                      <span className="text-[10px] font-mono opacity-60">
+                        ID: {smsResult.data.dispatch_id || 'sms_ok'}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </form>
+            </div>
+
+            {/* Dispatched History Log */}
+            <div className="p-6 bg-slate-900 border border-slate-800 rounded-3xl space-y-4 shadow-xl">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-black text-white flex items-center gap-2">
+                  <ShieldAlert className="w-5 h-5 text-rose-400" /> Dispatched SMS History & Carrier Gateway Logs
+                </h3>
+                <span className="text-xs text-slate-500 font-mono">
+                  {dispatchedAlerts.length} total dispatches recorded
+                </span>
+              </div>
+
+              {dispatchedAlerts.length === 0 ? (
+                <div className="p-8 text-center bg-slate-950 rounded-2xl border border-dashed border-slate-800 text-slate-500 text-xs font-semibold">
+                  No automated SMS alerts dispatched yet today. Send a test SMS above or trigger health alerts to see live SIM dispatches.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {dispatchedAlerts.map((log, idx) => (
+                    <div key={log.id || idx} className="p-4 bg-slate-950 rounded-2xl border border-slate-800 flex items-center justify-between gap-3 text-xs">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-white">{log.alert_type || 'Safety Alert'}</span>
+                          <span className="text-[10px] font-bold text-slate-400 bg-slate-800 px-2 py-0.5 rounded-md">Senior: {log.elder_name || 'Senior Patient'}</span>
+                          <span className="text-[9px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md">{log.service || 'Android SIM'}</span>
+                        </div>
+                        <p className="text-slate-300 font-medium">{log.message}</p>
+                        <p className="text-[10px] text-slate-500">Recipient: <span className="font-mono text-slate-400">{log.phone}</span> • Sent at {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                      </div>
+
+                      <span className="px-3 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-xl font-extrabold shrink-0">
+                        Submitted ✓
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

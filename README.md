@@ -5,28 +5,22 @@ HealthSpan is a comprehensive dietary nutrition system designed specifically for
 
 ## Tech Stack
 
-- **Mobile**: Flutter (Cross-platform mobile application)
+- **Mobile**: Expo + React Native
 - **Web**: React + Vite (Responsive web application)
-- **Backend**: FastAPI (High-performance Python API)
-- **Database**: PostgreSQL (Relational database for structured data)
-- **Authentication**: Firebase Authentication (Secure user authentication)
-- **AI**: Llama 3 (Large language model for personalized recommendations)
-- **Vector Database**: FAISS (Efficient similarity search for nutritional data)
-- **Datasets**: NHANES, USDA FoodData Central, Personalized Medical Diet Recommendation Dataset
+- **Backend**: Node.js + Express
+- **Database**: MongoDB + Mongoose
+- **Authentication**: JWT
+- **AI**: Google Generative AI (optional; configured by the backend environment)
 
 ## Project Structure
 
 ```
 healthspan/
-├── mobile/                 # Flutter mobile application
+├── mobile/                 # Expo / React Native application
 ├── web/                    # React + Vite web application
-├── backend/                # FastAPI backend
-├── database/               # Database schemas and migrations
-├── ai/                     # AI models and services
-├── datasets/               # Nutritional and health datasets
+├── backend/                # Express API, Mongoose models, services and utilities
 ├── docs/                   # Documentation
 ├── scripts/                # Utility scripts
-├── docker-compose.yml      # Docker Compose configuration
 ├── README.md               # Project documentation
 └── .gitignore              # Git ignore rules
 ```
@@ -34,29 +28,24 @@ healthspan/
 ### Backend Structure
 ```
 backend/
-├── app/                    # Main application
-│   ├── api/                # API endpoints
-│   ├── core/               # Core configuration
-│   ├── models/             # Database models
-│   ├── schemas/            # Pydantic schemas
-│   ├── services/           # Business logic
-│   └── utils/              # Utility functions
-├── tests/                  # Test suite
-├── requirements.txt        # Python dependencies
-└── main.py                 # Application entry point
+├── src/
+│   ├── models/             # Mongoose models
+│   ├── services/           # SMS and notification services
+│   ├── utils/              # Nutrition and food parsing utilities
+│   └── index.js            # Express application and API routes
+└── package.json
 ```
 
 ### Mobile Structure
 ```
 mobile/
-├── android/                # Android-specific code
-├── ios/                    # iOS-specific code
-├── lib/                    # Dart/Flutter code
-│   ├── data/               # Data models and repositories
-│   ├── domain/             # Business logic and use cases
-│   ├── presentation/       # UI components and screens
-│   └── di/                 # Dependency injection
-└── pubspec.yaml            # Flutter dependencies
+├── src/
+│   ├── components/
+│   ├── screens/
+│   ├── services/
+│   └── utils/
+├── App.js
+└── package.json
 ```
 
 ### Web Structure
@@ -78,11 +67,9 @@ web/
 ## Getting Started
 
 ### Prerequisites
-- Docker and Docker Compose
-- Git
-- Node.js (for web development)
-- Flutter SDK (for mobile development)
-- Python 3.9+ (for backend development)
+- Node.js and npm
+- MongoDB (for persistent backend data)
+- Expo Go or an Android/iOS development environment (for native mobile testing)
 
 ### Installation
 
@@ -92,73 +79,67 @@ git clone <repository-url>
 cd healthspan
 ```
 
-2. Set up environment variables:
-   - Copy `.env.example` files to `.env` in each service directory
-   - Configure Firebase credentials in mobile and web applications
-   - Configure database credentials in backend
+2. Configure the backend environment in `backend/.env`, including `MONGODB_URI` and a private `JWT_SECRET`. Configure optional AI and SMS providers only when needed.
 
-3. Start the services:
+3. Start the backend:
 ```bash
-docker-compose up --build
+cd backend
+npm install
+npm run dev
 ```
 
-4. Access the applications:
-   - Web Application: http://localhost:3000
-   - API Documentation: http://localhost:8000/docs
-   - Mobile: Run `flutter run` in the mobile directory
+4. Start the web app in a separate terminal:
+```bash
+cd web
+npm install
+npm run dev
+```
+
+5. Start the mobile app in another terminal:
+```bash
+cd mobile
+npm install
+npm start
+```
+
+The mobile app defaults to `http://10.0.2.2:5000` for the Android emulator and `http://localhost:5000` for iOS/web. Set `EXPO_PUBLIC_API_URL` to the backend's reachable URL when using a physical device.
 
 ## Features
 
-- Personalized meal planning based on health conditions, preferences, and nutritional needs
-- AI-powered dietary recommendations using Llama 3
-- Nutritional tracking and analysis
-- Medication-nutrient interaction checking
-- Meal planning and grocery list generation
-- Health metric tracking and visualization
-- Caregiver portal for monitoring and assistance
-- Multi-language support
-- Offline functionality for mobile application
+- Role-based sign-in for elder, caregiver, and administrator portals
+- Elder profiles, care-team links, meal logging, and nutrition recommendations
+- Meal-text analysis and clinical assessment endpoints
+- Caregiver alerts and optional SMS delivery integrations
+- Responsive web client and Expo / React Native mobile client
 
 ## Data Sources
 
-- **NHANES**: National Health and Nutrition Examination Survey data for population health insights
-- **USDA FoodData Central**: Comprehensive food nutrient database
-- **Personalized Medical Diet Recommendation Dataset**: Clinical guidelines for condition-specific diets
+Nutrition recommendations use the backend's bundled food and clinical nutrition data. AI recommendations require the optional provider configuration.
 
 ## Architecture
 
-HealthSpan follows Clean Architecture principles:
-
-1. **Enterprise Business Rules** (Domain layer): Entities and use cases
-2. **Application Business Rules** (Application layer): Use cases and business logic
-3. **Interface Adapters** (Interface layer): Controllers, presenters, gateways
-4. **Frameworks and Drivers** (Infrastructure layer): Databases, frameworks, external services
+The web and mobile clients call a shared Express API. The API handles authentication, profiles and meal routes, nutrition utilities, MongoDB persistence, and optional external integrations.
 
 ## AI Integration
 
-The AI component uses Llama 3 for:
+The backend can use Google Generative AI for:
 - Personalized meal recommendations based on health profiles
 - Recipe modification suggestions for dietary restrictions
 - Nutritional advice and education
 - Conversational interface for user interaction
 
-FAISS is used for efficient similarity search across nutritional databases to find suitable food alternatives and similar nutritional profiles.
-
 ## Security
 
-- Firebase Authentication for secure user management
-- Role-based access control (patients, caregivers, administrators)
-- Data encryption at rest and in transit
-- HIPAA-compliant data handling practices
-- Regular security audits and updates
+- API authentication uses JWTs. Keep `JWT_SECRET` and provider credentials private and configure them through environment variables.
+- Do not use development defaults or sample data for production or clinical decisions.
 
 ## Development
 
 ### Backend Development
 ```bash
 cd backend
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+npm install
+npm run dev
 ```
 
 ### Web Development
@@ -171,8 +152,8 @@ npm run dev
 ### Mobile Development
 ```bash
 cd mobile
-flutter pub get
-flutter run
+npm install
+npm start
 ```
 
 ## Testing
@@ -180,30 +161,27 @@ flutter run
 ### Backend Tests
 ```bash
 cd backend
-pytest
-```
-
-### Web Tests
-```bash
-cd web
 npm test
 ```
 
-### Mobile Tests
+The backend's `test` script is currently a placeholder and exits with an error; no backend test suite is configured yet.
+
+### Web Validation
+```bash
+cd web
+npm run lint
+npm run build
+```
+
+### Mobile Validation
 ```bash
 cd mobile
-flutter test
+npx expo export --platform web
 ```
 
 ## Deployment
 
-The application is designed for deployment using Docker Compose. For production deployment:
-
-1. Configure environment variables for production
-2. Set up proper SSL/TLS certificates
-3. Configure production-grade PostgreSQL settings
-4. Set up Firebase production credentials
-5. Deploy using Docker Compose or Kubernetes
+Production deployment requires a configured MongoDB instance, private environment secrets, HTTPS, and an API URL reachable by both clients.
 
 ## Contributing
 
@@ -216,9 +194,3 @@ The application is designed for deployment using Docker Compose. For production 
 ## License
 
 This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Contact
-
-Project Link: [https://github.com/yourusername/healthspan](https://github.com/yourusername/healthspan)
-```
->>>>>>> d7bf140 (feat: complete full stack healthspan application with user isolation and unique PIN management)

@@ -1,0 +1,164 @@
+/* HealthSpan Elder Experience — calm, accessible, clinical-grade design system */
+:root {
+  --hs-ink: #172b3a;
+  --hs-muted: #637684;
+  --hs-teal: #087f72;
+  --hs-teal-dark: #06685e;
+  --hs-teal-soft: #e8f5f2;
+  --hs-line: #e2ebe8;
+  --hs-canvas: #f4f8f7;
+  --hs-card: #ffffff;
+  --hs-radius: 22px;
+  --hs-shadow: 0 8px 28px rgba(24, 57, 53, .055);
+}
+
+.hs-elder-app {
+  background: var(--hs-canvas) !important;
+  color: var(--hs-ink);
+  min-height: 100vh;
+  isolation: isolate;
+}
+.hs-elder-app::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 8% 0%, rgba(8,127,114,.055), transparent 34%),
+              radial-gradient(ellipse at 100% 16%, rgba(194,222,211,.22), transparent 30%);
+}
+.hs-elder-app header.hs-elder-header {
+  background: rgba(255,255,255,.96) !important;
+  border-color: var(--hs-line) !important;
+  box-shadow: 0 4px 18px rgba(23,43,58,.045) !important;
+  backdrop-filter: blur(18px);
+}
+.hs-elder-app .hs-brand-mark {
+  background: linear-gradient(145deg, #087f72, #0a9b88) !important;
+  border-radius: 15px !important;
+  box-shadow: 0 7px 16px rgba(8,127,114,.18) !important;
+}
+.hs-elder-app .hs-brand-name { color: #173344 !important; letter-spacing: -.035em; }
+.hs-elder-app .hs-brand-caption { color: #668078 !important; }
+.hs-elder-app main.hs-elder-main {
+  max-width: 1440px;
+  padding-top: 30px !important;
+  padding-bottom: 54px !important;
+}
+.hs-elder-app .hs-nav-shell {
+  border-radius: 15px;
+  background: #f6faf9;
+  border: 1px solid #e6efec;
+  padding: 5px;
+}
+.hs-elder-app .hs-nav-shell a,
+.hs-elder-app .hs-nav-shell button {
+  min-height: 42px;
+  border-radius: 11px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+}
+.hs-elder-app .hs-nav-shell a[aria-current="page"] {
+  background: #087f72 !important;
+  color: white !important;
+  box-shadow: 0 4px 10px rgba(8,127,114,.16);
+}
+.hs-elder-app .hs-dashboard { max-width: 1320px; margin-inline: auto; gap: 22px !important; }
+.hs-elder-app .hs-dashboard-hero {
+  background: linear-gradient(115deg, #ffffff 0%, #f5fbf9 72%, #edf7f3 100%) !important;
+  border: 1px solid #dfece7 !important;
+  border-radius: 26px !important;
+  box-shadow: 0 12px 34px rgba(22,63,55,.07) !important;
+  padding: clamp(22px, 3vw, 34px) !important;
+  backdrop-filter: none !important;
+}
+.hs-elder-app .hs-dashboard-hero h1 {
+  color: #173344 !important;
+  font-size: clamp(27px, 3vw, 38px) !important;
+  line-height: 1.15 !important;
+  letter-spacing: -.045em !important;
+}
+.hs-elder-app .hs-dashboard-hero p { line-height: 1.6; }
+.hs-elder-app .hs-action-tile {
+  min-height: 146px;
+  padding: 18px !important;
+  border-radius: 19px !important;
+  box-shadow: 0 5px 14px rgba(20,54,49,.08) !important;
+  transition: transform .2s ease, box-shadow .2s ease, filter .2s ease !important;
+}
+.hs-elder-app .hs-action-tile:hover { transform: translateY(-3px); box-shadow: 0 12px 22px rgba(20,54,49,.12) !important; }
+
+.hs-elder-app .hs-quick-actions .hs-action-tile { background-image: none !important; }
+.hs-elder-app .hs-quick-actions .hs-action-tile:nth-child(1) {
+  background: #087f72 !important; color: #fff !important; border: 1px solid #087f72 !important;
+}
+.hs-elder-app .hs-quick-actions .hs-action-tile:nth-child(2) {
+  background: #edf3f6 !important; color: #1d4050 !important; border: 1px solid #dce7ec !important;
+}
+.hs-elder-app .hs-quick-actions .hs-action-tile:nth-child(3) {
+  background: #fff2f1 !important; color: #713d40 !important; border: 1px solid #f4dedd !important;
+}
+.hs-elder-app .hs-quick-actions .hs-action-tile:nth-child(4) {
+  background: #fff8e9 !important; color: #634b1e !important; border: 1px solid #f1e4c5 !important;
+}
+.hs-elder-app .hs-quick-actions .hs-action-tile:nth-child(n+2) span:last-of-type { color: #637684 !important; }
+.hs-elder-app .hs-quick-actions .hs-action-tile:nth-child(n+2) > div:first-child {
+  background: rgba(255,255,255,.85) !important; color: #087f72 !important;
+}
+.hs-elder-app .hs-action-tile span:first-of-type { font-size: 15px !important; }
+.hs-elder-app .hs-action-tile span:last-of-type { font-size: 12px !important; }
+.hs-elder-app .hs-dashboard > section:not(.hs-dashboard-hero),
+.hs-elder-app .hs-dashboard > div > section,
+.hs-elder-app .hs-dashboard [class*="rounded-[24px]"],
+.hs-elder-app .hs-dashboard [class*="rounded-3xl"] {
+  border-color: #e2ebe8;
+}
+.hs-elder-app .hs-dashboard [class*="backdrop-blur"] { backdrop-filter: none !important; }
+.hs-elder-app .hs-dashboard [class*="shadow-2xl"],
+.hs-elder-app .hs-dashboard [class*="shadow-lg"] { box-shadow: var(--hs-shadow) !important; }
+.hs-elder-app .hs-dashboard h2,
+.hs-elder-app .hs-dashboard h3 { letter-spacing: -.02em; }
+.hs-elder-app .hs-dashboard button:focus-visible,
+.hs-elder-app button:focus-visible,
+.hs-elder-app a:focus-visible,
+.hs-elder-app input:focus-visible,
+.hs-elder-app select:focus-visible,
+.hs-elder-app textarea:focus-visible {
+  outline: 3px solid rgba(8,127,114,.32) !important;
+  outline-offset: 3px;
+}
+.hs-elder-app input,
+.hs-elder-app select,
+.hs-elder-app textarea { min-height: 46px; }
+.hs-elder-app .hs-mobile-dock {
+  background: rgba(255,255,255,.97) !important;
+  border: 1px solid #e2ebe8 !important;
+  box-shadow: 0 12px 34px rgba(19,47,43,.13) !important;
+}
+.hs-elder-app .hs-mobile-dock button { min-width: 54px; min-height: 48px; }
+.hs-elder-app .hs-mobile-dock .hs-dock-mic {
+  background: linear-gradient(145deg, #087f72, #0b9c89) !important;
+  box-shadow: 0 8px 18px rgba(8,127,114,.24) !important;
+  animation: none !important;
+}
+.hs-elder-app .hs-emergency-button { background: #c83e4d !important; box-shadow: none !important; }
+
+/* Keep the interface legible and calm in dark mode as well. */
+html.dark .hs-elder-app { background: #101b22 !important; color: #edf5f2; }
+html.dark .hs-elder-app::before { background: radial-gradient(ellipse at 8% 0%, rgba(8,127,114,.10), transparent 38%); }
+html.dark .hs-elder-app header.hs-elder-header { background: rgba(18,31,39,.97) !important; border-color: #263b43 !important; }
+html.dark .hs-elder-app .hs-brand-name { color: #f1f7f5 !important; }
+html.dark .hs-elder-app .hs-brand-caption { color: #9ac6bb !important; }
+html.dark .hs-elder-app .hs-dashboard-hero { background: linear-gradient(115deg,#182a32,#1b3438) !important; border-color: #2b4549 !important; }
+html.dark .hs-elder-app .hs-dashboard-hero h1 { color: #f1f7f5 !important; }
+html.dark .hs-elder-app .hs-mobile-dock { background: rgba(20,34,42,.97) !important; border-color: #30434a !important; }
+
+@media (max-width: 767px) {
+  .hs-elder-app main.hs-elder-main { padding: 18px 14px 112px !important; }
+  .hs-elder-app .hs-dashboard { gap: 16px !important; }
+  .hs-elder-app .hs-dashboard-hero { padding: 20px !important; border-radius: 22px !important; }
+  .hs-elder-app .hs-action-tile { min-height: 126px; padding: 14px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hs-elder-app *, .hs-elder-app *::before, .hs-elder-app *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

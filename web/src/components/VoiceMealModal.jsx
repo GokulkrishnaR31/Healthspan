@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Mic, MicOff, X, Send, Loader2, Sparkles, CheckCircle, Utensils, Clock, ShieldAlert, BellRing, Zap } from 'lucide-react';
 import api from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
@@ -22,19 +23,46 @@ const QUICK_ELDER_MEALS = [
   { label: '1 Tender Coconut', text: '1 glass tender coconut water', slot: 'Evening Snacks' },
 ];
 
-export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
+export default function VoiceMealModal({ isOpen, onClose, onMealSaved, targetDate = '', defaultSlot = '' }) {
   const { user } = useAuth();
   const { speechLangCode } = useLanguage();
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dNow = new Date();
+  const localToday = `${dNow.getFullYear()}-${pad2(dNow.getMonth() + 1)}-${pad2(dNow.getDate())}`;
+
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [inputText, setInputText] = useState('');
-  const [selectedSlot, setSelectedSlot] = useState('Lunch');
+  const [selectedSlot, setSelectedSlot] = useState(defaultSlot || 'Lunch');
+  const [logDate, setLogDate] = useState(targetDate || localToday);
   const [analyzing, setAnalyzing] = useState(false);
   const [parsedFoods, setParsedFoods] = useState(null);
+  const [mealWaterLiters, setMealWaterLiters] = useState(null);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
 
   const modalEndRef = useRef(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setLogDate(targetDate || localToday);
+      if (defaultSlot) setSelectedSlot(defaultSlot);
+    }
+  }, [isOpen, targetDate, defaultSlot, localToday]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousDocumentOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousDocumentOverflow;
+    };
+  }, [isOpen]);
 
   // Automatic Voice Meal Category Recognition Helper
   const detectSlotFromText = (text) => {
@@ -199,8 +227,9 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
   const hasFastFood = parsedFoods && parsedFoods.some(f => isFastFoodName(f.name));
 
   // ── INSTANT OPTIMISTIC SAVE TO LOCAL & BACKEND WITH ZERO WAITING ──
-  const activeUserName = user?.first_name || user?.name?.split(' ')[0] || 'Senior';
-  const userStorageKey = `logged_meals_${user?.email || user?.id || 'guest'}`;
+  const activeUserName = user?.name || (user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : 'Senior');
+  const userKey = (user?.email || user?.id || 'guest').toLowerCase();
+  const userStorageKey = `logged_meals_${userKey}`;
 
   const handleSaveMeal = async () => {
     if (!parsedFoods || parsedFoods.length === 0) return;
@@ -210,12 +239,14 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
     const newLocalMeals = [];
     const backendPayloads = [];
 
-    const nowDate = new Date().toISOString().split('T')[0];
-    const nowIso = new Date().toISOString();
+    const nowDate = logDate || localToday;
+    const nowIso = nowDate === localToday ? new Date().toISOString() : `${nowDate}T12:00:00.000Z`;
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    for (const food of parsedFoods) {
-      const itemCategory = food.category || selectedSlot;
+    for (let fIdx = 0; fIdx < parsedFoods.length; fIdx++) {
+      const food = parsedFoods[fIdx];
+      const itemWater = fIdx === 0 ? (Number(mealWaterLiters) || 0) : 0;
+      const itemCategory = selectedSlot;
       const mealItem = {
         id: 'local_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
         name: food.name || 'Logged Meal',
@@ -230,6 +261,7 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
         protein_g: food.nutrition_facts?.protein_g || 8,
         carbs: food.nutrition_facts?.carbs_g || 40,
         carbs_g: food.nutrition_facts?.carbs_g || 40,
+        water_liters: itemWater,
       };
 
       newLocalMeals.push(mealItem);
@@ -241,18 +273,77 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
         protein_g: food.nutrition_facts?.protein_g || 8,
         carbs_g: food.nutrition_facts?.carbs_g || 40,
         fat_g: food.nutrition_facts?.fat_g || 5,
+        water_liters: itemWater,
+        time: nowTime,
+        date: nowDate,
         logged_at: nowIso
       });
     }
 
-    // 1. Instant local persistence & instant optimistic update to parent
-    const combinedLocal = [...newLocalMeals, ...existingLocal];
+    // 1. Instant local persistence with strict deduplication
+    const seenLocalKeys = new Set();
+    const combinedLocal = [];
+    for (const m of [...newLocalMeals, ...existingLocal]) {
+      const mName = (m.name || m.meal_name || '').trim().toLowerCase();
+      const mCat = (m.category || m.meal_type || '').trim().toLowerCase();
+      const mDate = m.date || (m.logged_at ? m.logged_at.split('T')[0] : nowDate);
+      const key = `${mName}_${mCat}_${mDate}`;
+      if (!seenLocalKeys.has(key)) {
+        seenLocalKeys.add(key);
+        combinedLocal.push(m);
+      }
+    }
+
     localStorage.setItem(userStorageKey, JSON.stringify(combinedLocal));
     localStorage.setItem('logged_meals', JSON.stringify(combinedLocal));
+
+    // 1b. Save Water Drank After Meal (Breakfast / Lunch / Dinner / Snacks)
+    if (Number(mealWaterLiters) > 0) {
+      try {
+        const slotKey = selectedSlot === 'Breakfast' ? 'breakfast'
+          : selectedSlot === 'Dinner' ? 'dinner'
+          : selectedSlot === 'Evening Snacks' ? 'snacks'
+          : 'lunch';
+        const waterDateKey = `today_water_${userKey}_date`;
+        const mealWaterKey = `today_meal_water_${userKey}`;
+        const existingDate = localStorage.getItem(waterDateKey);
+        const existingMealWater = (existingDate === nowDate && localStorage.getItem(mealWaterKey))
+          ? JSON.parse(localStorage.getItem(mealWaterKey))
+          : { breakfast: 0, lunch: 0, dinner: 0, snacks: 0 };
+
+        const updatedMealWater = {
+          breakfast: 0,
+          lunch: 0,
+          dinner: 0,
+          snacks: 0,
+          ...existingMealWater,
+          [slotKey]: Number(((Number(existingMealWater[slotKey]) || 0) + Number(mealWaterLiters)).toFixed(2))
+        };
+        const newTotalWater = Number((
+          updatedMealWater.breakfast + updatedMealWater.lunch + updatedMealWater.dinner + (updatedMealWater.snacks || 0)
+        ).toFixed(2));
+
+        localStorage.setItem(waterDateKey, nowDate);
+        localStorage.setItem(mealWaterKey, JSON.stringify(updatedMealWater));
+        if (nowDate === localToday) {
+          localStorage.setItem(`today_water_${userKey}_liters`, String(newTotalWater));
+        }
+        api.post('/api/activity/log', {
+          elder_name: activeUserName,
+          water_liters: newTotalWater,
+          water_glasses: Math.round(newTotalWater / 0.25),
+          meal_water: updatedMealWater,
+          logged_date: nowDate
+        }).then(() => {
+          window.dispatchEvent(new Event('healthspan:sync'));
+        }).catch(() => {});
+      } catch (e) {}
+    }
+
     window.dispatchEvent(new Event('healthspan:sync'));
 
     if (onMealSaved) {
-      onMealSaved(parsedFoods);
+      onMealSaved(newLocalMeals);
     }
 
     // 2. Dispatch backend batch creation asynchronously without blocking UI
@@ -280,11 +371,19 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
 
       localStorage.setItem('caregiver_fastfood_alert', JSON.stringify(alertObj));
 
-      api.post('/api/send-sms', {
-        phone: '+91 98765 43210',
-        alert_type: 'Fast Food Alert',
-        message: `⚠️ HealthSpan Fast Food Alert: Your senior (${activeUserName}) consumed ${foodNamesStr} (${totalCalories} kcal). High sodium & trans-fat risk: blood pressure spikes & indigestion. Health score penalty (-${alertObj.penaltyPts} pts) applied. Recommended: 2 glasses warm water.`
-      }).catch(e => console.warn('Background SMS dispatch notice:', e.message));
+      try {
+        const savedTeam = JSON.parse(localStorage.getItem('attached_caregivers') || '[]');
+        const realCgPhone = (Array.isArray(savedTeam) ? savedTeam.find(c => c.phone && !c.phone.includes('98765 43210'))?.phone : '') ||
+          (localStorage.getItem('caregiver_phone') && !localStorage.getItem('caregiver_phone').includes('98765 43210') ? localStorage.getItem('caregiver_phone') : '');
+        if (realCgPhone) {
+          api.post('/api/send-sms', {
+            phone: realCgPhone,
+            elder_name: activeUserName,
+            alert_type: 'Fast Food Alert',
+            message: `⚠️ HealthSpan Fast Food Alert: Your senior (${activeUserName}) consumed ${foodNamesStr} (${totalCalories} kcal). High sodium & trans-fat risk: blood pressure spikes & indigestion. Health score penalty (-${alertObj.penaltyPts} pts) applied. Recommended: 2 glasses warm water.`
+          }).catch(e => console.warn('Background SMS dispatch notice:', e.message));
+        }
+      } catch (e) {}
     }
 
     // 4. Instant Visual Feedback and swift modal close (no 1000ms delay!)
@@ -293,6 +392,7 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
     setTimeout(() => {
       setSuccess(false);
       setParsedFoods(null);
+      setMealWaterLiters(null);
       setInputText('');
       setTranscript('');
       onClose();
@@ -363,9 +463,9 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
 
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div 
-      className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-sm overflow-y-auto flex items-start sm:items-center justify-center p-3 sm:p-4 font-['Outfit']"
+      className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-sm overflow-y-auto overscroll-contain flex items-center justify-center p-3 sm:p-4 font-['Outfit']"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           setParsedFoods(null);
@@ -375,7 +475,7 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
         }
       }}
     >
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 max-w-md w-full my-auto max-h-[92vh] overflow-y-auto space-y-4 shadow-2xl animate-in zoom-in-95 duration-200 relative scrollbar-thin">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 max-w-md w-full my-auto max-h-[92dvh] overflow-y-auto overscroll-contain space-y-4 shadow-2xl animate-in zoom-in-95 duration-200 relative scrollbar-thin">
         {/* Header */}
         <div className="flex items-center justify-between sticky top-0 bg-white dark:bg-slate-900 z-10 pb-2 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-3">
@@ -401,10 +501,21 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
         </div>
 
         {/* ── MEAL CATEGORY SELECTOR CHIPS ── */}
+        {/* Select Meal Slot + Log Date */}
         <div className="space-y-1.5">
-          <label className="text-[11px] font-black uppercase text-slate-500 tracking-wider flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5 text-emerald-500" /> Select Meal Time Slot:
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-[11px] font-black uppercase text-slate-500 tracking-wider flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5 text-emerald-500" /> Select Meal Time Slot:
+            </label>
+            <input
+              type="date"
+              value={logDate}
+              max={localToday}
+              onChange={(e) => e.target.value && setLogDate(e.target.value)}
+              className="text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 outline-none cursor-pointer"
+              title="Date for this meal log"
+            />
+          </div>
           <div className="grid grid-cols-4 gap-1.5">
             {MEAL_SLOTS.map(slot => {
               const isSelected = selectedSlot === slot.id;
@@ -444,7 +555,7 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
               {isListening ? 'Listening... Speak food name & quantity!' : 'Tap mic & speak e.g. "3 idlis with sambar"'}
             </span>
             <span className="text-[10px] text-slate-400 font-semibold block">
-              AI automatically extracts quantity & computes accurate ICMR nutrients
+              Automatically calculates calories and nutrients from what you ate
             </span>
           </div>
           {transcript && (
@@ -502,7 +613,7 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
         {parsedFoods && parsedFoods.length > 0 && (
           <div className="space-y-4 bg-slate-50 dark:bg-slate-950/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
             <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400 text-xs font-extrabold uppercase tracking-wider">
-              <span className="flex items-center gap-1.5"><Sparkles className="w-4 h-4" /> AI Nutritional Breakdown</span>
+              <span className="flex items-center gap-1.5"><Sparkles className="w-4 h-4" /> Food Nutrition Details</span>
               <span className="text-[10px] bg-emerald-500/10 px-2 py-0.5 rounded-lg border border-emerald-500/20">{selectedSlot}</span>
             </div>
 
@@ -538,17 +649,9 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
                         )}
                       </div>
                       
-                      {/* Per-Item Slot Selector Dropdown */}
-                      <select
-                        value={food.category || selectedSlot}
-                        onChange={(e) => handleUpdateItemCategory(idx, e.target.value)}
-                        className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/20 outline-none cursor-pointer"
-                      >
-                        <option value="Breakfast">🌅 Breakfast</option>
-                        <option value="Lunch">☀️ Lunch</option>
-                        <option value="Evening Snacks">☕ Snacks</option>
-                        <option value="Dinner">🌙 Dinner</option>
-                      </select>
+                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
+                        {selectedSlot}
+                      </span>
                     </div>
 
                     {/* ── Interactive Quantity Stepper ── */}
@@ -598,6 +701,48 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
               })}
             </div>
 
+            {/* Water Drank With/After This Meal (Required) */}
+            <div className={`p-3 rounded-xl space-y-2 border ${
+              mealWaterLiters === null
+                ? 'bg-sky-500/10 border-amber-400/60'
+                : 'bg-sky-500/10 border-sky-500/25'
+            }`}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-black text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+                  💧 Water Drank After {selectedSlot} <span className="text-rose-500">*</span>
+                </span>
+                <span className="text-xs font-black text-sky-600 dark:text-sky-400">
+                  {mealWaterLiters === null
+                    ? 'Select an option'
+                    : mealWaterLiters > 0
+                      ? `${mealWaterLiters.toFixed(2)} L`
+                      : '0 ml (None)'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { val: 0, label: '0 ml' },
+                  { val: 0.25, label: '250 ml (1 glass)' },
+                  { val: 0.5, label: '500 ml (2 glasses)' },
+                  { val: 0.75, label: '750 ml' },
+                  { val: 1.0, label: '1.0 L' }
+                ].map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => setMealWaterLiters(opt.val)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all cursor-pointer ${
+                      mealWaterLiters === opt.val
+                        ? 'bg-sky-600 text-white border-sky-500 shadow-sm'
+                        : 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-slate-700 hover:bg-sky-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {success ? (
               <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center justify-center gap-2">
                 <CheckCircle className="w-4 h-4 text-emerald-600" /> Saved & Caregiver Alert Dispatched ✓
@@ -606,7 +751,7 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
               <button
                 type="button"
                 onClick={handleSaveMeal}
-                disabled={saving}
+                disabled={saving || mealWaterLiters === null}
                 className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-extrabold text-xs shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
               >
                 {saving ? (
@@ -625,6 +770,7 @@ export default function VoiceMealModal({ isOpen, onClose, onMealSaved }) {
 
         <div ref={modalEndRef} />
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X, Mic, MicOff, HeartPulse, Activity, CheckCircle2, AlertCircle,
   Sparkles, Volume2, Save, RefreshCw, ChevronRight, Sliders, Check,
@@ -20,11 +21,25 @@ export default function DailyVitalsModal({
   onWaterSaved,
   currentVitals = {},
   currentWater = 1.5,
-  elderName
+  elderName,
+  targetDate = ''
 }) {
   const { t } = useLanguage();
   const { user } = useAuth();
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dNow = new Date();
+  const localToday = `${dNow.getFullYear()}-${pad2(dNow.getMonth() + 1)}-${pad2(dNow.getDate())}`;
+  const userKey = (user?.email || user?.id || 'guest').toLowerCase();
+
+  const [logDate, setLogDate] = useState(targetDate || localToday);
   const [activeMode, setActiveMode] = useState('voice'); // 'voice' | 'manual'
+  const [showHomeGuide, setShowHomeGuide] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setLogDate(targetDate || localToday);
+    }
+  }, [isOpen, targetDate, localToday]);
   const [isListening, setIsListening] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [voiceFeedback, setVoiceFeedback] = useState('');
@@ -272,7 +287,7 @@ export default function DailyVitalsModal({
         color: '#f59e0b',
         bg: 'bg-amber-500/15',
         border: 'border-amber-500/40',
-        alertText: 'Elevated BP (Pre-hypertension)'
+        alertText: 'Slightly High BP'
       };
     }
 
@@ -402,7 +417,7 @@ export default function DailyVitalsModal({
 
   const handleSave = async () => {
     setSaving(true);
-    const todayStr = new Date().toISOString().split('T')[0];
+    const chosenDate = logDate || localToday;
     const seniorName = elderName || (user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : (user?.name || 'Senior'));
 
     const sysNum = systolic === '' ? null : Number(systolic);
@@ -419,63 +434,75 @@ export default function DailyVitalsModal({
       blood_sugar: sugarNum,
       sugar_type: sugarType,
       pulse: pulseNum,
-      water_liters: waterNum,
+      ...(chosenDate === localToday && waterNum > 0 ? { water_liters: waterNum } : {}),
       vitals_source: activeMode,
       vitals_notes: notes,
-      logged_date: todayStr
+      logged_date: chosenDate
     };
 
     try {
       await vitalsApi.logVitals(payload);
-      await activityApi.logActivity({ elder_name: seniorName, water_liters: waterNum, water_glasses: Math.round(waterNum / 0.25) });
+      if (waterNum > 0 && chosenDate === localToday) {
+        await activityApi.logActivity({ elder_name: seniorName, water_liters: waterNum, water_glasses: Math.round(waterNum / 0.25), logged_date: chosenDate });
+      }
     } catch (err) {
       console.warn('Backend vitals sync notice:', err);
     }
 
-    // Save to local storage for instant persistence
-    const todayKey = `vitals_${todayStr}`;
-    localStorage.setItem(todayKey, JSON.stringify(payload));
+    localStorage.setItem(`vitals_${userKey}_${chosenDate}`, JSON.stringify(payload));
+    localStorage.setItem(`vitals_${chosenDate}`, JSON.stringify(payload));
 
-    // Also update local vitals_history array for uninterrupted offline & instant chart rendering
     try {
-      const existingHistory = JSON.parse(localStorage.getItem('vitals_history') || '[]');
-      const filtered = existingHistory.filter(h => (h.logged_date || h.date) !== todayStr);
+      const histKey = `vitals_history_${userKey}`;
+      const existingHistory = JSON.parse(localStorage.getItem(histKey) || localStorage.getItem('vitals_history') || '[]');
+      const filtered = existingHistory.filter(h => (h.logged_date || h.date) !== chosenDate);
       filtered.push(payload);
+      localStorage.setItem(histKey, JSON.stringify(filtered));
       localStorage.setItem('vitals_history', JSON.stringify(filtered));
     } catch (e) {}
 
     window.dispatchEvent(new Event('healthspan:sync'));
 
-    if (onVitalsSaved) onVitalsSaved(payload);
-    if (onWaterSaved) onWaterSaved(waterNum);
+    if (onVitalsSaved && chosenDate === localToday) onVitalsSaved(payload);
+    if (onWaterSaved && chosenDate === localToday && waterNum > 0) onWaterSaved(waterNum);
     setSaving(false);
     onClose();
   };
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200">
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200">
       <div className="w-full max-w-lg bg-slate-900 border-2 border-slate-700 rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden text-white">
         
         {/* ── 1. PINNED HEADER ── */}
-        <div className="p-4 sm:p-5 flex items-center justify-between border-b border-slate-800 bg-slate-900/95 shrink-0">
+        <div className="p-4 sm:p-5 flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-rose-500/15 text-rose-400 rounded-2xl border border-rose-500/30">
               <HeartPulse className="w-6 h-6" />
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-black text-white">{t('vitalsModal.title', 'Log Blood Pressure & Sugar')}</h3>
-              <p className="text-[11px] sm:text-xs text-slate-400 font-medium">{t('dashboard.vitalsCardSubtitle', 'Daily Clinical Health Tracker')}</p>
+              <p className="text-[11px] sm:text-xs text-slate-400 font-medium">{t('dashboard.vitalsCardSubtitle', 'Check Your BP & Sugar')}</p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
-            title={t('common.cancel', 'Close')}
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              value={logDate}
+              max={localToday}
+              onChange={(e) => e.target.value && setLogDate(e.target.value)}
+              className="text-[11px] font-bold bg-slate-800 text-slate-200 px-2.5 py-1.5 rounded-xl border border-slate-700 outline-none cursor-pointer"
+              title="Date for this BP & Sugar entry"
+            />
+            <button
+              onClick={onClose}
+              className="p-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+              title={t('common.cancel', 'Close')}
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* ── 2. MODE SELECTOR (Voice vs Text) ── */}
@@ -506,6 +533,43 @@ export default function DailyVitalsModal({
 
         {/* ── 3. SCROLLABLE FORM BODY ── */}
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+
+          {/* Simple Home Measurement Guide (Toggleable) */}
+          <div className="rounded-2xl bg-sky-500/10 border border-sky-500/30 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowHomeGuide(prev => !prev)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between text-left cursor-pointer hover:bg-sky-500/15 transition-colors"
+            >
+              <span className="text-xs font-black text-sky-300 flex items-center gap-2">
+                📖 How to Check BP, Sugar &amp; Pulse at Home (Simple Guide)
+              </span>
+              <span className="text-[11px] font-extrabold text-sky-400">
+                {showHomeGuide ? 'Hide ▲' : 'Show ▼'}
+              </span>
+            </button>
+            {showHomeGuide && (
+              <div className="px-3.5 pb-3.5 pt-1 space-y-2.5 text-[11px] text-slate-200 leading-relaxed border-t border-sky-500/20">
+                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1">
+                  <div className="font-black text-rose-300">1. Blood Pressure (BP)</div>
+                  <p>• Sit quietly on a chair for 5 minutes with both feet flat on the floor.</p>
+                  <p>• Rest your arm on a table at heart height and wrap the BP cuff on your bare upper arm.</p>
+                  <p>• Press Start. The <strong>top number</strong> is Systolic (e.g. 120) and the <strong>bottom number</strong> is Diastolic (e.g. 80).</p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1">
+                  <div className="font-black text-amber-300">2. Blood Sugar</div>
+                  <p>• Wash and dry your hands. Use your sugar meter to prick the side of your finger and touch the test strip.</p>
+                  <p>• <strong>Fasting:</strong> Check in the morning before eating or drinking (only water allowed).</p>
+                  <p>• <strong>After Meal:</strong> Check 2 hours after you start eating.</p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1">
+                  <div className="font-black text-sky-300">3. Pulse (Heart Beat)</div>
+                  <p>• Your BP machine shows Pulse automatically, <strong>or</strong> place 2 fingers on your wrist below the thumb.</p>
+                  <p>• Count the beats for <strong>30 seconds</strong> and multiply by <strong>2</strong> (Example: 36 beats × 2 = 72 bpm).</p>
+                </div>
+              </div>
+            )}
+          </div>
           
           {/* Voice Panel */}
           {activeMode === 'voice' && (
@@ -672,7 +736,7 @@ export default function DailyVitalsModal({
                 }`}>
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
-                    <strong>Stage 1 Hypertension</strong>
+                    <strong>High BP (Stage 1)</strong>
                   </span>
                   <span>130–139 mmHg OR 80–89 mmHg</span>
                 </div>
@@ -685,7 +749,7 @@ export default function DailyVitalsModal({
                 }`}>
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
-                    <strong>Stage 2 Hypertension</strong>
+                    <strong>Very High BP (Stage 2)</strong>
                   </span>
                   <span>≥ 140 mmHg OR ≥ 90 mmHg</span>
                 </div>
@@ -944,6 +1008,7 @@ export default function DailyVitalsModal({
         </div>
 
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

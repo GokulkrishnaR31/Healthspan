@@ -6,7 +6,7 @@ const caregiverLinkSchema = new mongoose.Schema({
   elder_name: { type: String, required: true },
   elder_code: { type: String, required: true },
   relationship: { type: String, default: 'Son / Daughter' },
-  phone: { type: String, default: '+91 98765 43210' },
+  phone: { type: String, default: '' },
   age: { type: Number, default: 68 },
   height_cm: { type: Number, default: 169 },
   weight_kg: { type: Number, default: 64 },

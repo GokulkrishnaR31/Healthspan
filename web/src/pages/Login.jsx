@@ -213,145 +213,7 @@ export default function Login() {
       };
     }
 
-    // ── 4 Pre-seeded Elders ──
-    if (cleanId === '7604948580' || cleanId === 'deepan.kumar@healthspan.in' || cleanId === 'dp-5820' || cleanId === 'deepan') {
-      return {
-        id: 'u_deepan_5820',
-        email: 'deepan.kumar@healthspan.in',
-        phone: '7604948580',
-        pin: '5820',
-        care_code: 'DP-5820',
-        first_name: 'Deepan',
-        last_name: 'Kumar',
-        name: 'Deepan Kumar',
-        role: 'elder'
-      };
-    }
-    if (cleanId === '9444123456' || cleanId === 'shanthi.palani@healthspan.in' || cleanId === 'sp-7412' || cleanId === 'shanthi') {
-      return {
-        id: 'u_shanthi_7412',
-        email: 'shanthi.palani@healthspan.in',
-        phone: '9444123456',
-        pin: '7412',
-        care_code: 'SP-7412',
-        first_name: 'Shanthi',
-        last_name: 'Palani',
-        name: 'Shanthi Palani',
-        role: 'elder'
-      };
-    }
-    if (cleanId === '9811123456' || cleanId === 'ramesh.verma@healthspan.in' || cleanId === 'rv-6391' || cleanId === 'ramesh') {
-      return {
-        id: 'u_ramesh_6391',
-        email: 'ramesh.verma@healthspan.in',
-        phone: '9811123456',
-        pin: '6391',
-        care_code: 'RV-6391',
-        first_name: 'Ramesh',
-        last_name: 'Verma',
-        name: 'Ramesh Verma',
-        role: 'elder'
-      };
-    }
-    if (cleanId === '9884123456' || cleanId === 'kalyani.s@healthspan.in' || cleanId === 'ks-4189' || cleanId === 'kalyani') {
-      return {
-        id: 'u_kalyani_4189',
-        email: 'kalyani.s@healthspan.in',
-        phone: '9884123456',
-        pin: '4189',
-        care_code: 'KS-4189',
-        first_name: 'Kalyani',
-        last_name: 'Sundaram',
-        name: 'Kalyani Sundaram',
-        role: 'elder'
-      };
-    }
-
-    // ── 4 Pre-seeded Caregivers ──
-    if (cleanId === '9876543210' || cleanId === 'priya.verma@healthspan.in' || cleanId === 'priya') {
-      return {
-        id: 'cg_priya_2580',
-        email: 'priya.verma@healthspan.in',
-        phone: '9876543210',
-        pin: '2580',
-        first_name: 'Priya',
-        last_name: 'Verma',
-        name: 'Priya Verma',
-        role: 'caregiver'
-      };
-    }
-    if (cleanId === '9876543211' || cleanId === 'arvind.doctor@healthspan.in' || cleanId === 'arvind' || cleanId === 'dr.arvind') {
-      return {
-        id: 'cg_arvind_3690',
-        email: 'arvind.doctor@healthspan.in',
-        phone: '9876543211',
-        pin: '3690',
-        first_name: 'Dr. Arvind',
-        last_name: 'Swaminathan',
-        name: 'Dr. Arvind Swaminathan',
-        role: 'caregiver'
-      };
-    }
-    if (cleanId === '9876543212' || cleanId === 'meera.nair@healthspan.in' || cleanId === 'meera') {
-      return {
-        id: 'cg_meera_1470',
-        email: 'meera.nair@healthspan.in',
-        phone: '9876543212',
-        pin: '1470',
-        first_name: 'Meera',
-        last_name: 'Nair',
-        name: 'Meera Nair',
-        role: 'caregiver'
-      };
-    }
-    if (cleanId === '9876543213' || cleanId === 'vikram.rao@healthspan.in' || cleanId === 'vikram') {
-      return {
-        id: 'cg_vikram_9510',
-        email: 'vikram.rao@healthspan.in',
-        phone: '9876543213',
-        pin: '9510',
-        first_name: 'Vikram',
-        last_name: 'Rao',
-        name: 'Vikram Rao',
-        role: 'caregiver'
-      };
-    }
-
-    let first = '';
-    let last = '';
-    if (cleanId && cleanId.includes('@')) {
-      const usernamePart = cleanId.split('@')[0];
-      const parts = usernamePart.split(/[._-]+/).filter(Boolean);
-      if (parts.length > 0) {
-        first = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
-        if (parts.length > 1) {
-          last = parts.slice(1).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
-        }
-      }
-    }
-
-    if (!first) {
-      if (role === 'admin') {
-        first = 'Dr. Admin';
-        last = 'Sharma';
-      } else if (role === 'caregiver') {
-        first = 'Priya';
-        last = 'Verma';
-      } else {
-        first = 'Senior';
-        last = 'User';
-      }
-    }
-
-    return {
-      id: 'demo_' + Date.now(),
-      email: cleanId.includes('@') ? cleanId : `${first.toLowerCase()}@healthspan.in`,
-      phone: cleanId.includes('@') ? '+91 98765 43210' : cleanId,
-      first_name: first,
-      last_name: last,
-      name: `${first} ${last}`.trim(),
-      role: role || 'elder',
-    };
+    return null;
   };
 
   const handleEmailSubmit = async (e) => {
@@ -456,6 +318,11 @@ export default function Login() {
       }
 
       const resolved = matched ? { ...matched, pin: fullPin } : resolveUser(pinIdentifier, selectedRole);
+      if (!resolved) {
+        setLoading(false);
+        setLocalError('No account found for this mobile or email. Please register first.');
+        return;
+      }
       resolved.pin = fullPin;
 
       // Clean up stale un-scoped profile
@@ -543,22 +410,33 @@ export default function Login() {
         </div>
       ))}
 
-      {/* Main Centered Login Card */}
-      <div 
-        className="relative z-10 w-full max-w-[540px] sm:max-w-[580px] bg-white/95 rounded-3xl p-6 sm:p-9 md:p-10 border border-white/90 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.35),0_0_35px_rgba(16,185,129,0.18)] hover:shadow-[0_25px_70px_-10px_rgba(0,0,0,0.4),0_0_45px_rgba(16,185,129,0.28)] space-y-5 transition-all duration-300 group"
-      >
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-44 h-[3.5px] bg-gradient-to-r from-transparent via-emerald-500 to-transparent rounded-full shadow-[0_0_12px_rgba(16,185,129,0.8)]" />
+      {/* Main Centered Login Card with Animated Orbiting Green Light */}
+      <div className="relative z-10 w-full max-w-[540px] sm:max-w-[580px] rounded-[26px] p-[3px] overflow-hidden bg-white/40 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.35),0_0_35px_rgba(16,185,129,0.22)] hover:shadow-[0_25px_70px_-10px_rgba(0,0,0,0.4),0_0_45px_rgba(16,185,129,0.35)] transition-all duration-300 group">
+        {/* Rotating Green Light Beam Around Card Perimeter */}
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div
+            className="w-[160%] aspect-square shrink-0 animate-spin"
+            style={{
+              animationDuration: '5.5s',
+              background:
+                'conic-gradient(from 0deg, transparent 0deg, transparent 255deg, rgba(16, 185, 129, 0.25) 285deg, #10b981 320deg, #34d399 342deg, rgba(52, 211, 153, 0.35) 354deg, transparent 360deg)',
+            }}
+          />
+        </div>
+        <div
+          className="relative w-full bg-white/[0.97] rounded-[23px] p-6 sm:p-9 md:p-10 space-y-5"
+        >
 
         {/* ── Top Language Selector Bar ── */}
         <div className="flex items-center justify-between gap-2 p-2 px-3 bg-slate-50/90 rounded-2xl border border-slate-200/70">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700 min-w-0">
-            <Globe className="w-4 h-4 text-[#006b5f] shrink-0" />
+            <Globe className="w-4 h-4 text-[#059669] shrink-0" />
             <span className="truncate">{t('auth.selectLanguage', 'Language / மொழி')}</span>
           </div>
           <select
             value={langCode}
             onChange={(e) => setLangCode(e.target.value)}
-            className="bg-white border border-slate-200 focus:border-[#006b5f] focus:ring-2 focus:ring-emerald-500/20 rounded-xl px-3 py-1.5 text-xs font-black text-[#006b5f] outline-none cursor-pointer hover:bg-slate-50 transition-all shadow-2xs shrink-0"
+            className="bg-white border border-slate-200 focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/20 rounded-xl px-3 py-1.5 text-xs font-black text-[#059669] outline-none cursor-pointer hover:bg-slate-50 transition-all shadow-2xs shrink-0"
           >
             {languages.map((l) => (
               <option key={l.code} value={l.code}>{l.label}</option>
@@ -568,17 +446,12 @@ export default function Login() {
 
         {/* Top Header */}
         <div className="text-center flex flex-col items-center">
-          <div className="relative group/badge cursor-pointer mb-2">
-            <div className="absolute -inset-1 bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full blur-md opacity-40 group-hover/badge:opacity-90 transition-opacity duration-300 animate-pulse" />
-            <div className="relative w-14 h-14 rounded-full bg-[#006b5f] flex items-center justify-center shadow-lg shadow-[#006b5f]/30 text-white transform group-hover/badge:scale-105 transition-transform duration-300">
-              <Activity className="w-7 h-7 stroke-[2.5] group-hover/badge:animate-bounce" />
-            </div>
-          </div>
-
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#005a4e] tracking-tight flex items-center gap-1.5 justify-center">
-            HealthSpan
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1 text-center max-w-[420px]">
+          <img
+            src="/logo.png"
+            alt="HealthSpan — Live Healthy • Age Happily"
+            className="h-20 sm:h-24 w-auto object-contain mx-auto drop-shadow-xs select-none"
+          />
+          <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1.5 text-center max-w-[420px]">
             {t('auth.portalTitle', 'Senior Clinical Nutrition & Longevity Portal')}
           </p>
         </div>
@@ -606,12 +479,12 @@ export default function Login() {
                   }}
                   className={`relative p-2.5 sm:p-3 rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer text-xs font-bold border-2 min-h-[76px] min-w-0 ${
                     isActive
-                      ? 'bg-emerald-50/90 border-[#006b5f] text-[#006b5f] shadow-[0_4px_16px_rgba(0,107,95,0.18)] scale-[1.02]'
+                      ? 'bg-emerald-50/90 border-[#059669] text-[#059669] shadow-[0_4px_16px_rgba(0,107,95,0.18)] scale-[1.02]'
                       : 'bg-white border-slate-200/80 text-slate-600 hover:bg-slate-50/80 hover:border-emerald-300'
                   }`}
                 >
                   <div className={`w-7 h-7 rounded-xl flex items-center justify-center transition-colors ${
-                    isActive ? 'bg-[#006b5f] text-white shadow-2xs' : 'bg-slate-100 text-slate-500'
+                    isActive ? 'bg-[#059669] text-white shadow-2xs' : 'bg-slate-100 text-slate-500'
                   }`}>
                     <Icon className="w-4 h-4 shrink-0" />
                   </div>
@@ -635,7 +508,7 @@ export default function Login() {
             }}
             className={`py-2 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 min-w-0 ${
               loginMethod === 'email'
-                ? 'bg-white text-[#006b5f] shadow-xs'
+                ? 'bg-white text-[#059669] shadow-xs'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -651,7 +524,7 @@ export default function Login() {
             }}
             className={`py-2 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 min-w-0 ${
               loginMethod === 'pin'
-                ? 'bg-white text-[#006b5f] shadow-xs'
+                ? 'bg-white text-[#059669] shadow-xs'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -680,35 +553,35 @@ export default function Login() {
         {loginMethod === 'email' ? (
           <form onSubmit={handleEmailSubmit} className="space-y-4">
             <div className="space-y-1.5 group/input">
-              <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block group-focus-within/input:text-[#006b5f] transition-colors">
+              <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block group-focus-within/input:text-[#059669] transition-colors">
                 {t('auth.emailLabel', 'Email Address')}
               </label>
               <div className="relative">
-                <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 group-focus-within/input:text-[#006b5f] transition-colors" />
+                <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 group-focus-within/input:text-[#059669] transition-colors" />
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={t('auth.emailPlaceholder', 'Enter registered email...')}
-                  className="w-full bg-[#f8fafc] border border-slate-200 focus:border-[#006b5f] focus:bg-white focus:ring-4 focus:ring-emerald-500/10 rounded-xl py-3 pl-10 pr-4 text-sm text-slate-800 font-medium outline-none transition-all placeholder:text-slate-400"
+                  className="w-full bg-[#f8fafc] border border-slate-200 focus:border-[#059669] focus:bg-white focus:ring-4 focus:ring-emerald-500/10 rounded-xl py-3 pl-10 pr-4 text-sm text-slate-800 font-medium outline-none transition-all placeholder:text-slate-400"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5 group/input">
-              <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block group-focus-within/input:text-[#006b5f] transition-colors">
+              <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block group-focus-within/input:text-[#059669] transition-colors">
                 {t('auth.passwordLabel', 'Password')}
               </label>
               <div className="relative">
-                <Lock className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 group-focus-within/input:text-[#006b5f] transition-colors" />
+                <Lock className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 group-focus-within/input:text-[#059669] transition-colors" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={t('auth.passwordPlaceholder', 'Enter password...')}
-                  className="w-full bg-[#f8fafc] border border-slate-200 focus:border-[#006b5f] focus:bg-white focus:ring-4 focus:ring-emerald-500/10 rounded-xl py-3 pl-10 pr-11 text-sm text-slate-800 font-medium outline-none transition-all placeholder:text-slate-400"
+                  className="w-full bg-[#f8fafc] border border-slate-200 focus:border-[#059669] focus:bg-white focus:ring-4 focus:ring-emerald-500/10 rounded-xl py-3 pl-10 pr-11 text-sm text-slate-800 font-medium outline-none transition-all placeholder:text-slate-400"
                 />
                 <button
                   type="button"
@@ -726,13 +599,12 @@ export default function Login() {
               </div>
             </div>
 
-            {/* Glowing Interactive CTA Button */}
+            {/* Clean CTA Button */}
             <div className="relative group/btn pt-2">
-              <div className="absolute -inset-0.5 bg-gradient-to-r from-emerald-500 to-teal-400 rounded-xl blur-md opacity-30 group-hover/btn:opacity-80 transition duration-300 group-hover/btn:blur-lg" />
               <button
                 type="submit"
                 disabled={loading}
-                className="relative w-full min-h-[50px] bg-[#006b5f] hover:bg-[#00574d] text-white rounded-xl font-bold text-sm shadow-md transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
+                className="relative w-full min-h-[50px] bg-[#059669] hover:bg-[#047857] text-white rounded-xl font-bold text-sm shadow-md transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
               >
                 {loading ? (
                   <>
@@ -750,18 +622,18 @@ export default function Login() {
           /* ── SENIOR 4-DIGIT PIN & CARE CODE FORM ── */
           <form onSubmit={handlePinSubmit} className="space-y-4">
             <div className="space-y-1.5 group/input">
-              <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block group-focus-within/input:text-[#006b5f] transition-colors">
+              <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block group-focus-within/input:text-[#059669] transition-colors">
                 {t('auth.pinIdentifierLabel', 'Mobile Number or Senior Name')}
               </label>
               <div className="relative">
-                <Phone className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 group-focus-within/input:text-[#006b5f] transition-colors" />
+                <Phone className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 group-focus-within/input:text-[#059669] transition-colors" />
                 <input
                   type="text"
                   required
                   value={pinIdentifier}
                   onChange={(e) => setPinIdentifier(e.target.value)}
                   placeholder={t('auth.pinIdentifierPlaceholder', 'e.g. 7604948580, DP-6821 or Deepan')}
-                  className="w-full bg-[#f8fafc] border border-slate-200 focus:border-[#006b5f] focus:bg-white focus:ring-4 focus:ring-emerald-500/10 rounded-xl py-3 pl-10 pr-4 text-sm text-slate-800 font-medium outline-none transition-all placeholder:text-slate-400"
+                  className="w-full bg-[#f8fafc] border border-slate-200 focus:border-[#059669] focus:bg-white focus:ring-4 focus:ring-emerald-500/10 rounded-xl py-3 pl-10 pr-4 text-sm text-slate-800 font-medium outline-none transition-all placeholder:text-slate-400"
                 />
               </div>
             </div>
@@ -770,13 +642,13 @@ export default function Login() {
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-[#006b5f]" />
+                  <KeyRound className="w-3.5 h-3.5 text-[#059669]" />
                   {t('auth.pinLabel', 'Enter 4-Digit Senior PIN')}
                 </label>
                 <button
                   type="button"
                   onClick={speakPinGuide}
-                  className="text-[11px] text-[#006b5f] hover:text-emerald-700 font-bold hover:underline flex items-center gap-1 cursor-pointer transition-colors"
+                  className="text-[11px] text-[#059669] hover:text-emerald-700 font-bold hover:underline flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Volume2 className="w-3.5 h-3.5" /> Listen
                 </button>
@@ -797,8 +669,8 @@ export default function Login() {
                     onFocus={(e) => e.target.select()}
                     className={`w-14 h-16 sm:w-16 sm:h-18 text-center text-3xl font-black rounded-2xl border-2 transition-all outline-none ${
                       digit
-                        ? 'border-[#006b5f] bg-emerald-50/70 text-[#006b5f] shadow-md shadow-emerald-500/15 scale-105'
-                        : 'border-slate-200 bg-[#f8fafc] text-slate-800 focus:border-[#006b5f] focus:bg-white focus:ring-4 focus:ring-emerald-500/15'
+                        ? 'border-[#059669] bg-emerald-50/70 text-[#059669] shadow-md shadow-emerald-500/15 scale-105'
+                        : 'border-slate-200 bg-[#f8fafc] text-slate-800 focus:border-[#059669] focus:bg-white focus:ring-4 focus:ring-emerald-500/15'
                     }`}
                   />
                 ))}
@@ -816,7 +688,7 @@ export default function Login() {
                     key={num}
                     type="button"
                     onClick={() => handleKeypadPress(num)}
-                    className="h-11 rounded-xl bg-white hover:bg-emerald-50 active:bg-emerald-100 border border-slate-200/80 hover:border-emerald-400 text-lg font-black text-slate-700 hover:text-[#006b5f] shadow-2xs transition-all flex items-center justify-center cursor-pointer active:scale-95"
+                    className="h-11 rounded-xl bg-white hover:bg-emerald-50 active:bg-emerald-100 border border-slate-200/80 hover:border-emerald-400 text-lg font-black text-slate-700 hover:text-[#059669] shadow-2xs transition-all flex items-center justify-center cursor-pointer active:scale-95"
                   >
                     {num}
                   </button>
@@ -831,7 +703,7 @@ export default function Login() {
                 <button
                   type="button"
                   onClick={() => handleKeypadPress(0)}
-                  className="h-11 rounded-xl bg-white hover:bg-emerald-50 active:bg-emerald-100 border border-slate-200/80 hover:border-emerald-400 text-lg font-black text-slate-700 hover:text-[#006b5f] shadow-2xs transition-all flex items-center justify-center cursor-pointer active:scale-95"
+                  className="h-11 rounded-xl bg-white hover:bg-emerald-50 active:bg-emerald-100 border border-slate-200/80 hover:border-emerald-400 text-lg font-black text-slate-700 hover:text-[#059669] shadow-2xs transition-all flex items-center justify-center cursor-pointer active:scale-95"
                 >
                   0
                 </button>
@@ -852,11 +724,10 @@ export default function Login() {
 
             {/* Submit CTA */}
             <div className="relative group/btn pt-1">
-              <div className="absolute -inset-0.5 bg-gradient-to-r from-emerald-500 to-teal-400 rounded-xl blur-md opacity-30 group-hover/btn:opacity-80 transition duration-300" />
               <button
                 type="submit"
                 disabled={loading}
-                className="relative w-full min-h-[52px] bg-[#006b5f] hover:bg-[#00574d] text-white rounded-xl font-bold text-base shadow-md transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
+                className="relative w-full min-h-[52px] bg-[#059669] hover:bg-[#047857] text-white rounded-xl font-bold text-base shadow-md transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
               >
                 {loading ? (
                   <>
@@ -875,9 +746,10 @@ export default function Login() {
         {/* Footer Link */}
         <div className="text-center text-xs text-slate-500 font-medium pt-1">
           {t('auth.dontHaveAccount', "Don't have an account?")}{' '}
-          <Link to="/register" className="text-[#006b5f] font-bold hover:underline hover:text-emerald-700 transition-colors">
+          <Link to="/register" className="text-[#059669] font-bold hover:underline hover:text-emerald-700 transition-colors">
             {t('auth.registerHere', 'Register here')}
           </Link>
+        </div>
         </div>
       </div>
     </div>

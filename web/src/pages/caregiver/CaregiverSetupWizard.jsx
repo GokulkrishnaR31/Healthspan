@@ -8,18 +8,21 @@ export default function CaregiverSetupWizard() {
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
 
-  // Caregiver Form State
-  const [caregiverData, setCaregiverData] = useState({
-    seniorName: '',
-    relationship: 'Son / Daughter',
-    phone: '+91 98765 43210',
-    elderCode: localStorage.getItem('elder_care_code') || '',
-    notifications: {
-      missedMeal: true,
-      lowHydration: true,
-      shortSleep: true,
-      sosCall: true,
-    },
+  // Caregiver Form State (pre-fill phone from logged-in user)
+  const [caregiverData, setCaregiverData] = useState(() => {
+    const savedUser = JSON.parse(localStorage.getItem('user') || '{}');
+    return {
+      seniorName: '',
+      relationship: 'Son / Daughter',
+      phone: savedUser?.phone || '',
+      elderCode: localStorage.getItem('elder_care_code') || '',
+      notifications: {
+        missedMeal: true,
+        lowHydration: true,
+        shortSleep: true,
+        sosCall: true,
+      },
+    };
   });
 
   const toggleAlert = (key) => {

@@ -85,6 +85,8 @@ export default function ElderSetupWizard() {
     try {
       await profileApi.updateProfile({
         name: finalProfile.name,
+        phone: finalProfile.phone || user?.phone || '',
+        pin: finalProfile.pin || user?.pin || '',
         age: Number(formData.age),
         gender: formData.gender,
         height_cm: Number(formData.heightCm),

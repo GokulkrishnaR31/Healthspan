@@ -13,6 +13,12 @@ const activityLogSchema = new mongoose.Schema({
   sleep_notes: { type: String, default: '' },
   water_glasses: { type: Number, default: 0 },
   water_liters: { type: Number, default: 0 },
+  meal_water: {
+    breakfast: { type: Number, default: 0 },
+    lunch: { type: Number, default: 0 },
+    dinner: { type: Number, default: 0 },
+    snacks: { type: Number, default: 0 }
+  },
   // Clinical Daily Vitals
   bp_systolic: { type: Number, default: null },
   bp_diastolic: { type: Number, default: null },

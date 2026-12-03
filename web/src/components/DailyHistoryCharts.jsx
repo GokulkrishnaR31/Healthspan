@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { Droplets, Footprints, Moon, Flame, TrendingUp, Calendar, Sparkles, CheckCircle2, Zap, Shield } from 'lucide-react';
 
 /**
@@ -18,18 +18,29 @@ export default function DailyHistoryCharts({
   const [activeMetric, setActiveMetric] = useState('score');
   const [hoveredIndex, setHoveredIndex] = useState(null);
 
-  // ── Normalize & fill 7 days ──
-  const today = new Date();
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(today);
-    d.setDate(today.getDate() - (6 - i));
-    return {
-      label: d.toLocaleDateString('en-IN', { weekday: 'short' }),
-      dateStr: d.toISOString().split('T')[0],
-      isToday: i === 6,
-      offset: 6 - i
-    };
-  });
+  // ── Normalize & fill days adaptive to user registration ──
+  // If user has only been active for 1-6 days, show only their active days window!
+  const days = (() => {
+    if (scoreHistory && Array.isArray(scoreHistory) && scoreHistory.length > 0) {
+      return scoreHistory.map((s, idx) => ({
+        label: s.day,
+        dateStr: s.dateKey,
+        isToday: Boolean(s.isToday),
+        offset: scoreHistory.length - 1 - idx
+      }));
+    }
+    const today = new Date();
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(today);
+      d.setDate(today.getDate() - (6 - i));
+      return {
+        label: d.toLocaleDateString('en-IN', { weekday: 'short' }),
+        dateStr: d.toISOString().split('T')[0],
+        isToday: i === 6,
+        offset: 6 - i
+      };
+    });
+  })();
 
   // Merge backend data with our day slots strictly from real logged entries
   const filled = days.map((slot) => {
@@ -79,9 +90,9 @@ export default function DailyHistoryCharts({
       label: 'Score',
       unit: '%',
       icon: Shield,
-      color: '#006b5f',
+      color: '#059669',
       gradStart: '#008778',
-      gradEnd: '#005249',
+      gradEnd: '#047857',
       target: 80,
       getValue: (d) => d.health_score,
       format: (v) => `${v}%`,
@@ -234,17 +245,31 @@ export default function DailyHistoryCharts({
           </div>
         </div>
 
-        {/* Doctor Tip Badge */}
-        <div className="hidden sm:flex items-center gap-1 px-3 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300">
-          <Zap className="w-3 h-3 text-amber-500" />
-          <span>{metric.tip}</span>
+        {/* Target & Tip Badge */}
+        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+          {metric.target && (
+            <span
+              className="px-2.5 py-1 rounded-xl text-[10px] font-black border"
+              style={{
+                color: metric.color,
+                borderColor: `${metric.color}40`,
+                backgroundColor: `${metric.color}15`
+              }}
+            >
+              Target: {metric.format(metric.target)}
+            </span>
+          )}
+          <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+            <Zap className="w-3 h-3 text-amber-500" />
+            <span>{metric.tip}</span>
+          </div>
         </div>
       </div>
 
       {/* Metric Tabs */}
-      <div className="px-4 pt-3 pb-1">
+      <div className="px-3 sm:px-4 pt-3 pb-1">
         <div
-          className={`flex gap-1.5 p-1 rounded-2xl ${
+          className={`grid grid-cols-5 gap-1 p-1 rounded-2xl ${
             isDark ? 'bg-slate-800/80' : 'bg-slate-100'
           }`}
         >
@@ -258,15 +283,15 @@ export default function DailyHistoryCharts({
                   setActiveMetric(m.key);
                   setHoveredIndex(null);
                 }}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                className={`flex items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-black transition-all cursor-pointer truncate ${
                   isActive
-                    ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-900 dark:text-white scale-[1.02]'
-                    : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-white/40'
+                    ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-900 dark:text-white'
+                    : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-white/40'
                 }`}
                 style={isActive ? { color: m.color } : {}}
               >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? 'animate-pulse' : ''}`} />
-                <span>{m.label}</span>
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{m.label}</span>
               </button>
             );
           })}
@@ -314,17 +339,6 @@ export default function DailyHistoryCharts({
                 opacity="0.5"
                 filter="url(#glow-target)"
               />
-              <text
-                x={W - PAD.right - 2}
-                y={targetY - 3}
-                textAnchor="end"
-                fontSize="8"
-                fill={metric.color}
-                opacity="0.8"
-                fontWeight="800"
-              >
-                Target: {metric.format(metric.target)}
-              </text>
             </g>
           )}
 

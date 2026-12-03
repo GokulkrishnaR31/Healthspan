@@ -65,34 +65,42 @@ export function TransitionProvider({ children }) {
   const navigate = useNavigate();
   const location = useLocation();
 
-  // 'idle' | 'covering' | 'hold' | 'uncovering'
-  const [phase, setPhase] = useState('idle');
+  const [phase, setPhase] = useState('idle'); // 'idle' | 'covering' | 'hold' | 'uncovering'
   const [targetPath, setTargetPath] = useState(location.pathname);
-  const isTransitioningRef = useRef(false);
+  const [isTransitioning, setIsTransitioning] = useState(false);
+  const timeoutRefs = useRef([]);
+
+  const clearTimers = () => {
+    timeoutRefs.current.forEach(clearTimeout);
+    timeoutRefs.current = [];
+  };
 
   const navigateWithTransition = useCallback((toPath) => {
-    if (toPath === location.pathname || isTransitioningRef.current) return;
-
-    isTransitioningRef.current = true;
+    if (!toPath || toPath === location.pathname) return;
+    clearTimers();
     setTargetPath(toPath);
-    setPhase('covering'); // Start diagonal sweep across current page
+    setIsTransitioning(true);
+    setPhase('covering');
 
-    // Step 1: When screen is 100% covered (at 420ms), switch route and enter hold phase
-    setTimeout(() => {
-      navigate(toPath);
+    // 1. Cover panel slides across (350ms)
+    const t1 = setTimeout(() => {
       setPhase('hold');
+      navigate(toPath);
 
-      // Step 2: After brief luxury visual pause (at 780ms), start uncovering next page
-      setTimeout(() => {
+      // 2. Brief hold for DOM switch & editorial text read (200ms)
+      const t2 = setTimeout(() => {
         setPhase('uncovering');
 
-        // Step 3: When uncover completes (at 1200ms), return to idle
-        setTimeout(() => {
+        // 3. Panel exits to reveal new page (380ms)
+        const t3 = setTimeout(() => {
           setPhase('idle');
-          isTransitioningRef.current = false;
-        }, 420);
-      }, 360);
-    }, 420);
+          setIsTransitioning(false);
+        }, 380);
+        timeoutRefs.current.push(t3);
+      }, 200);
+      timeoutRefs.current.push(t2);
+    }, 350);
+    timeoutRefs.current.push(t1);
   }, [location.pathname, navigate]);
 
   return (
@@ -101,7 +109,7 @@ export function TransitionProvider({ children }) {
         phase,
         targetPath,
         navigateWithTransition,
-        isTransitioning: phase !== 'idle'
+        isTransitioning
       }}
     >
       {children}

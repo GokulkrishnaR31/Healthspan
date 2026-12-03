@@ -3,11 +3,21 @@ import api from '../services/api';
 
 const AuthContext = createContext(null);
 
+const loadSavedUser = () => {
+  const savedUser = localStorage.getItem('user');
+  if (!savedUser) return null;
+
+  try {
+    return JSON.parse(savedUser);
+  } catch (error) {
+    console.warn('Saved user session could not be restored:', error);
+    localStorage.removeItem('user');
+    return null;
+  }
+};
+
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    const savedUser = localStorage.getItem('user');
-    return savedUser ? JSON.parse(savedUser) : null;
-  });
+  const [user, setUser] = useState(loadSavedUser);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -15,15 +25,6 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const initializeAuth = async () => {
       const token = localStorage.getItem('token');
-      const savedUser = localStorage.getItem('user');
-
-      let restored = null;
-      if (savedUser) {
-        try {
-          restored = JSON.parse(savedUser);
-          setUser(restored);
-        } catch (e) {}
-      }
 
       if (token && token !== 'demo_token_phone') {
         try {
@@ -33,7 +34,13 @@ export const AuthProvider = ({ children }) => {
             localStorage.setItem('user', JSON.stringify(res.data));
           }
         } catch (err) {
-          console.warn('Backend session restore notice:', err);
+          if (err.response?.status === 401 || err.response?.status === 403) {
+            localStorage.removeItem('token');
+            localStorage.removeItem('user');
+            setUser(null);
+          } else {
+            console.warn('Backend session restore notice:', err);
+          }
         }
       }
       setLoading(false);

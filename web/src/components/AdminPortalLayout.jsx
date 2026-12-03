@@ -32,13 +32,16 @@ export default function AdminPortalLayout({ children }) {
       <header className="bg-slate-900 text-white sticky top-0 z-30 px-6 py-4 shadow-md">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="bg-[#7F77DD] text-white p-2 rounded-xl">
-              <HeartPulse className="w-6 h-6" />
+            <div className="bg-white/95 px-3 py-1 rounded-xl shadow-sm shrink-0">
+              <img
+                src="/logo.png"
+                alt="HealthSpan"
+                className="h-12 sm:h-14 w-auto object-contain -my-1"
+              />
             </div>
-            <div>
-              <h1 className="text-xl font-extrabold tracking-tight">HealthSpan Admin</h1>
-              <p className="text-xs text-[#7F77DD] font-bold">
-                Logged in as: <span className="text-white">{adminName}</span>
+            <div className="hidden sm:block">
+              <p className="text-xs text-emerald-300 font-bold">
+                Admin Portal • <span className="text-white">{adminName}</span>
               </p>
             </div>
           </div>

@@ -14,6 +14,7 @@ const mealLogSchema = new mongoose.Schema({
   fat_g: { type: Number, default: 5 },
   fiber_g: { type: Number, default: 4 },
   calcium_mg: { type: Number, default: 120 },
+  water_liters: { type: Number, default: 0 },
   is_vegetarian: { type: Boolean, default: true },
   ingredients: [{ type: String }],
   logged_via: { type: String, default: 'voice' }, // 'voice' or 'manual'

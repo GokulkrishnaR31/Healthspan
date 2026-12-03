@@ -8,27 +8,48 @@ import {
   TextInput,
   Alert,
   SafeAreaView,
+  ActivityIndicator,
 } from 'react-native';
 import SafeIcon from '../components/SafeIcon';
 import { elderApi } from '../services/api';
 
-export default function ElderVoiceLogScreen({ navigation }) {
-  const [isRecording, setIsRecording] = useState(false);
-  const [spokenText, setSpokenText] = useState('I had 3 idlis with 1 cup sambar and 1 tender coconut water for breakfast, but feeling mild knee pain.');
-  const [extractedFoods, setExtractedFoods] = useState([
-    { name: 'Rice Idli', quantity: 3, unit: 'pcs', category: 'Breakfast', unit_calories: 65, calories: 195, calcium_mg: 42 },
-    { name: 'Sambar', quantity: 1, unit: 'cup', category: 'Breakfast', unit_calories: 95, calories: 95, calcium_mg: 34 },
-    { name: 'Tender Coconut Water', quantity: 1, unit: 'glass', category: 'Beverage', unit_calories: 45, calories: 45, calcium_mg: 24 },
-  ]);
-  const [extractedSymptoms] = useState(['Mild knee pain']);
+export default function ElderVoiceLogScreen({ user, navigation }) {
+  const [spokenText, setSpokenText] = useState('');
+  const [extractedFoods, setExtractedFoods] = useState([]);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  const handleSimulateVoice = () => {
-    setIsRecording(true);
-    setTimeout(() => {
-      setIsRecording(false);
-      Alert.alert('🎙️ Voice & Quantity Processed', 'Spoken meal transcribed, quantities (3 idlis, 1 cup sambar) parsed & ICMR values calculated.');
-    }, 1500);
+  const handleAnalyzeMeal = async () => {
+    if (!spokenText.trim()) {
+      Alert.alert('Meal text required', 'Type or paste a meal description before analyzing.');
+      return;
+    }
+
+    setIsAnalyzing(true);
+    try {
+      const { data } = await elderApi.analyzeMealText(spokenText.trim());
+      const foods = Array.isArray(data?.foods) ? data.foods : [];
+      setExtractedFoods(foods.map((food) => {
+        const quantity = Math.max(1, Number(food.quantity) || 1);
+        const calories = Number(food.calories) || Number(food.unit_calories || 0) * quantity;
+        return {
+          ...food,
+          quantity,
+          unit: food.unit || 'serving',
+          unit_calories: Number(food.unit_calories) || calories / quantity,
+          calories,
+          calcium_mg: Number(food.calcium_mg) || 0,
+        };
+      }));
+      if (foods.length === 0) {
+        Alert.alert('No foods found', 'Try adding meal items and quantities, then analyze again.');
+      }
+    } catch (err) {
+      const errorMessage = err.response?.data?.detail || err.message || 'The meal text could not be analyzed.';
+      Alert.alert('Analysis Failed', errorMessage);
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   const handleQuantityChange = (index, delta) => {
@@ -49,23 +70,27 @@ export default function ElderVoiceLogScreen({ navigation }) {
   const totalCalories = extractedFoods.reduce((acc, f) => acc + f.calories, 0);
 
   const handleSaveMealLog = async () => {
+    if (extractedFoods.length === 0) {
+      Alert.alert('No meal to save', 'Analyze a meal description before saving it.');
+      return;
+    }
+
     setIsSaving(true);
     try {
       await elderApi.logMeal({
-        elder_name: 'Deepan Kumar',
+        elder_name: user?.name || user?.email || 'Senior',
         meal_name: extractedFoods.map(f => `${f.quantity} ${f.unit} ${f.name}`).join(', '),
-        category: 'Breakfast',
+        meal_type: extractedFoods[0]?.category || 'Lunch',
         calories: totalCalories,
-        symptoms: extractedSymptoms,
-        timestamp: new Date().toISOString(),
+        logged_via: 'manual',
+        logged_at: new Date().toISOString(),
       });
       Alert.alert('✅ Meal Saved', `Your breakfast log (${totalCalories} kcal) has been recorded with quantity breakdown and synced to Caregiver portal.`, [
         { text: 'OK', onPress: () => navigation.navigate('Home') }
       ]);
     } catch (err) {
-      Alert.alert('✅ Meal Saved', `Saved locally (${totalCalories} kcal) with accurate quantities.`, [
-        { text: 'OK', onPress: () => navigation.navigate('Home') }
-      ]);
+      const errorMessage = err.response?.data?.detail || err.message || 'The meal could not be saved. Please try again.';
+      Alert.alert('Meal Not Saved', errorMessage);
     } finally {
       setIsSaving(false);
     }
@@ -75,19 +100,22 @@ export default function ElderVoiceLogScreen({ navigation }) {
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Title Header */}
-        <Text style={styles.pageTitle}>Voice & Quantity Meal Logger</Text>
-        <Text style={styles.pageSubtitle}>Speak quantities naturally (e.g., "3 idlis, 2 chapatis"). AI extracts quantities & computes nutrients.</Text>
+        <Text style={styles.pageTitle}>Meal Logger</Text>
+        <Text style={styles.pageSubtitle}>Type or paste a meal description. HealthSpan will analyze quantities and nutrients. Speech-to-text is not available in this app yet.</Text>
 
-        {/* Big Interactive Microphone Button */}
+        {/* Analyze the entered meal text using the backend food analyzer. */}
         <View style={styles.micContainer}>
           <TouchableOpacity
-            style={[styles.bigMicButton, isRecording && styles.bigMicButtonRecording]}
-            onPress={handleSimulateVoice}
+            style={[styles.bigMicButton, isAnalyzing && { opacity: 0.7 }]}
+            onPress={handleAnalyzeMeal}
+            disabled={isAnalyzing}
           >
-            <SafeIcon name={isRecording ? 'stop' : 'mic'} size={44} color="#020617" />
+            {isAnalyzing
+              ? <ActivityIndicator color="#020617" />
+              : <SafeIcon name="nutrition" size={32} color="#020617" />}
           </TouchableOpacity>
           <Text style={styles.micStatusText}>
-            {isRecording ? '🔴 Listening... (Speak meal & quantity)' : 'Tap Microphone to Speak'}
+            {isAnalyzing ? 'Analyzing meal...' : 'Tap to Analyze Meal'}
           </Text>
         </View>
 
@@ -98,6 +126,8 @@ export default function ElderVoiceLogScreen({ navigation }) {
             style={styles.transcriptionInput}
             value={spokenText}
             onChangeText={setSpokenText}
+            placeholder="Example: 3 idlis with 1 cup sambar for breakfast"
+            placeholderTextColor="#64748b"
             multiline
           />
         </View>
@@ -144,25 +174,11 @@ export default function ElderVoiceLogScreen({ navigation }) {
           <Text style={styles.totalValue}>{totalCalories} kcal</Text>
         </View>
 
-        {extractedSymptoms.length > 0 && (
-          <>
-            <Text style={styles.sectionHeading}>Extracted Health Symptoms:</Text>
-            <View style={styles.tagWrap}>
-              {extractedSymptoms.map((s, i) => (
-                <View key={i} style={styles.symptomTag}>
-                  <SafeIcon name="medkit" size={14} color="#f59e0b" />
-                  <Text style={styles.symptomTagText}>{s}</Text>
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
         {/* Save Button */}
         <TouchableOpacity
-          style={[styles.saveButton, isSaving && { opacity: 0.7 }]}
+          style={[styles.saveButton, (isSaving || extractedFoods.length === 0) && { opacity: 0.7 }]}
           onPress={handleSaveMealLog}
-          disabled={isSaving}
+          disabled={isSaving || extractedFoods.length === 0}
         >
           <SafeIcon name="checkmark-circle" size={18} color="#020617" />
           <Text style={styles.saveButtonText}>{isSaving ? 'Saving Log...' : `Confirm & Save ${totalCalories} kcal Meal`}</Text>

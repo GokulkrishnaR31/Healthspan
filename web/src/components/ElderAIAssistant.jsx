@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import {
@@ -248,7 +248,7 @@ export default function ElderAIAssistant() {
   const [messages, setMessages] = useState([
     {
       sender: 'assistant',
-      text: `Namaste ${elderName} ji! 🙏 I am Sahayak, your 24/7 AI Health Companion. Ask me any health, diet, or nutrition question, or toggle "AI Guide Mode" anytime for live section explanations!`,
+      text: `Namaste ${elderName}! 🙏 I am Sahayak, your 24/7 AI Health Companion. Ask me any health, diet, or nutrition question, or toggle "AI Guide Mode" anytime for live section explanations!`,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     }
   ]);
@@ -305,12 +305,24 @@ export default function ElderAIAssistant() {
     setLoadingReply(true);
 
     try {
-      const savedProfile = JSON.parse(localStorage.getItem('elder_profile') || '{}');
+      const userEmail = (user?.email || '').toLowerCase();
+      const savedProfile = JSON.parse(
+        (userEmail && localStorage.getItem(`elder_profile_${userEmail}`)) ||
+        localStorage.getItem('elder_profile') ||
+        '{}'
+      );
       const res = await api.post('/api/elder-assistant', {
         message: query,
         elder_name: elderName,
-        conditions: savedProfile.conditions || ['Diabetes', 'Digestion'],
+        conditions: savedProfile.conditions || [],
         chewability: savedProfile.chewability || 'Soft Meals',
+        age: savedProfile.age || 68,
+        gender: savedProfile.gender || 'Female',
+        cuisine: savedProfile.regionalCuisine || savedProfile.regional_cuisine || 'South Indian',
+        diet_type: savedProfile.dietType || savedProfile.diet_type || 'Vegetarian',
+        medications: savedProfile.medications || [],
+        water_liters: savedProfile.waterToday || 1.5,
+        vitals: savedProfile.vitals || {},
         current_page: location.pathname
       });
 
@@ -329,7 +341,7 @@ export default function ElderAIAssistant() {
     } catch (err) {
       const fallbackMsg = {
         sender: 'assistant',
-        text: `Namaste ${elderName} ji! For best vitality, continue your light walks, drink warm water in gentle sips, and enjoy wholesome fiber-rich meals.`,
+        text: `Namaste ${elderName}! For best vitality, continue your light walks, drink warm water in gentle sips, and enjoy wholesome fiber-rich meals.`,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setMessages((prev) => [...prev, fallbackMsg]);
@@ -525,7 +537,7 @@ export default function ElderAIAssistant() {
             className="w-full sm:w-[440px] h-[92vh] sm:h-[630px] bg-white dark:bg-slate-900 border border-teal-200/80 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom-5 sm:slide-in-from-right-5 duration-300"
           >
             {/* Top Teal Ribbon Accent */}
-            <div className="h-2.5 w-full bg-gradient-to-r from-teal-500 via-emerald-400 to-[#006b5f] shrink-0" />
+            <div className="h-2.5 w-full bg-gradient-to-r from-teal-500 via-emerald-400 to-[#059669] shrink-0" />
 
             {/* Chat Header with Mascot */}
             <div className="p-4 flex items-center justify-between border-b border-teal-100 dark:border-slate-800 bg-teal-50/60 dark:bg-slate-900/90 backdrop-blur-sm shrink-0">
@@ -543,7 +555,7 @@ export default function ElderAIAssistant() {
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
-                    Senior Companion & Guide • {elderName} ji
+                    Senior Companion & Guide • {elderName}
                   </p>
                 </div>
               </div>

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
-import { caregiverApi } from '../../services/api';
+import api, { caregiverApi } from '../../services/api';
 import {
   Shield, User, Phone, Mail, Bell, Heart, CheckCircle2,
   Save, ArrowLeft, RefreshCw, AlertTriangle, Users, QrCode,
@@ -17,13 +17,15 @@ export default function CaregiverProfilePage() {
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
+  const userEmailKey = (user?.email || 'caregiver').toLowerCase();
+
   // Form State
   const [formData, setFormData] = useState({
-    name: user?.name || user?.first_name || 'Priya Verma',
-    phone: user?.phone || '+91 98765 43210',
-    email: user?.email || 'priya.verma@healthspan.in',
+    name: user?.name || (user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : ''),
+    phone: user?.phone || '',
+    email: user?.email || '',
     relationship: 'Daughter',
-    alertPhone: '+91 98765 43210',
+    alertPhone: user?.phone || '',
     enableMissedMealAlerts: true,
     enableFastFoodAlerts: true,
     enableVitalsAlerts: true,
@@ -32,20 +34,27 @@ export default function CaregiverProfilePage() {
 
   // Load profile data on mount
   useEffect(() => {
-    const saved = localStorage.getItem('caregiver_profile');
+    const saved = localStorage.getItem(`caregiver_profile_${userEmailKey}`) || localStorage.getItem('caregiver_profile');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         setFormData((prev) => ({
           ...prev,
           ...parsed,
-          name: parsed.name || prev.name,
-          phone: parsed.phone || prev.phone,
-          email: parsed.email || prev.email,
+          name: parsed.name || user?.name || prev.name,
+          phone: parsed.phone && !parsed.phone.includes('98765 43210') ? parsed.phone : (user?.phone || prev.phone),
+          email: user?.email || parsed.email || prev.email,
         }));
       } catch (e) { }
+    } else if (user) {
+      setFormData((prev) => ({
+        ...prev,
+        name: user.name || `${user.first_name || ''} ${user.last_name || ''}`.trim() || prev.name,
+        phone: user.phone || prev.phone,
+        email: user.email || prev.email,
+      }));
     }
-  }, [user]);
+  }, [user, userEmailKey]);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -58,13 +67,24 @@ export default function CaregiverProfilePage() {
     setSuccessMsg('');
 
     try {
-      // 1. Save locally in caregiver_profile
+      // 1. Save locally in user-keyed caregiver_profile
       const updatedProfile = {
         ...formData,
         updated_at: new Date().toISOString()
       };
+      localStorage.setItem(`caregiver_profile_${userEmailKey}`, JSON.stringify(updatedProfile));
       localStorage.setItem('caregiver_profile', JSON.stringify(updatedProfile));
-      localStorage.setItem('caregiver_phone', formData.phone);
+      if (formData.phone) {
+        localStorage.setItem('caregiver_phone', formData.phone);
+      }
+
+      // 2. Sync to MongoDB backend (User + CaregiverLink)
+      await api.put('/api/caregiver/profile', {
+        name: formData.name,
+        phone: formData.phone,
+        email: formData.email || user?.email,
+        relationship: formData.relationship,
+      }).catch(() => {});
 
       // 2. Update registered users directory
       const registeredUsers = JSON.parse(localStorage.getItem('hs_registered_users') || '[]');

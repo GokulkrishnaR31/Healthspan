@@ -8,7 +8,8 @@ import {
   HeartPulse, Bell, Activity, PhoneCall, ShieldAlert, LogOut, CheckCircle, CheckCircle2, Moon, Footprints, GlassWater, Edit3, X, Save, FileText, Download, Plus, Clock, Sparkles, UserCheck, Link as LinkIcon, QrCode, Pill, Bone, Brain, Sliders, BarChart3, TrendingUp, Flame, Layers, AlertTriangle, User
 } from 'lucide-react';
 import { isFastFoodName } from '../../components/ElderHealthVisualizer';
-import { getMissedMeals } from '../../utils/missedMealAlertChecker';
+import { getMissedMeals, checkAndDispatchActivityAlerts } from '../../utils/missedMealAlertChecker';
+import { getElderAvatar, getElderFallback } from '../../utils/avatarHelper';
 
 export default function CaregiverDashboard() {
   const { user, logout } = useAuth();
@@ -158,7 +159,7 @@ export default function CaregiverDashboard() {
               elder_name: caregiverProfile.seniorName,
               elder_code: caregiverProfile.elderCode,
               relationship: caregiverProfile.relationship || 'Son / Daughter',
-              phone: caregiverProfile.phone || '+91 98765 43210'
+              phone: caregiverProfile.phone || user?.phone || ''
             });
             if (linkRes?.data?.elder) {
               setLinkedElders([linkRes.data.elder]);
@@ -484,21 +485,36 @@ export default function CaregiverDashboard() {
             <div className="space-y-5">
               {/* Top Patient Header Bar */}
               <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h3 className="text-xl font-black text-white">
-                      Senior Patient: <span className="text-emerald-400">{selectedElder?.name || 'Deepan Kumar'}</span>
-                    </h3>
-                    <span className="text-xs font-bold text-slate-300 bg-slate-800 px-2.5 py-1 rounded-xl border border-slate-700">
-                      Age {selectedElder?.age || 68}
-                    </span>
-                    <span className="text-xs font-extrabold text-indigo-400 bg-indigo-500/10 px-2.5 py-1 rounded-xl border border-indigo-500/20">
-                      Code: {selectedElder?.elderCode || 'ELDER-2621'}
-                    </span>
+                <div className="flex items-center gap-4">
+                  <div className="relative shrink-0">
+                    <div className="w-14 h-14 rounded-2xl overflow-hidden border-2 border-emerald-500/40 p-0.5 bg-emerald-950 shadow-md">
+                      <img
+                        src={getElderAvatar(selectedElder?.gender, selectedElder?.name, selectedElder?.email)}
+                        alt={selectedElder?.name || 'Senior'}
+                        className="w-full h-full object-cover rounded-xl"
+                        onError={(e) => {
+                          e.target.src = getElderFallback(selectedElder?.gender, selectedElder?.name, selectedElder?.email);
+                        }}
+                      />
+                    </div>
+                    <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-emerald-500 border-2 border-slate-900 rounded-full" />
                   </div>
-                  <p className="text-xs text-slate-400 font-medium mt-1">
-                    Last updated: <span className="text-slate-300 font-bold">{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} Today</span> • Relationship: <strong className="text-emerald-300">{selectedElder?.relationshipLabel || 'Son / Daughter'}</strong>
-                  </p>
+                  <div>
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h3 className="text-xl font-black text-white">
+                        Senior Patient: <span className="text-emerald-400">{selectedElder?.name || 'Deepan Kumar'}</span>
+                      </h3>
+                      <span className="text-xs font-bold text-slate-300 bg-slate-800 px-2.5 py-1 rounded-xl border border-slate-700">
+                        Age {selectedElder?.age || 68}
+                      </span>
+                      <span className="text-xs font-extrabold text-indigo-400 bg-indigo-500/10 px-2.5 py-1 rounded-xl border border-indigo-500/20">
+                        Code: {selectedElder?.elderCode || 'ELDER-2621'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 font-medium mt-1">
+                      Last updated: <span className="text-slate-300 font-bold">{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} Today</span> • Relationship: <strong className="text-emerald-300">{selectedElder?.relationshipLabel || 'Son / Daughter'}</strong>
+                    </p>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -586,6 +602,31 @@ export default function CaregiverDashboard() {
                   return isMatch && elderMatches;
                 });
                 const missed = getMissedMeals(todayStoredMeals);
+
+                const cgPhoneLocal = localStorage.getItem('caregiver_phone');
+                const caregiverPhone = caregiverProfile?.phone || user?.phone || (cgPhoneLocal && !cgPhoneLocal.includes('98765 43210') ? cgPhoneLocal : '');
+                if (selectedElder?.name && caregiverPhone) {
+                  // Trigger missed Sleep / Walk SMS if not logged
+                  checkAndDispatchActivityAlerts(selectedElder.name, caregiverPhone, {
+                    walkMinutes: selectedElder.walkMinutes ?? 0,
+                    steps: selectedElder.steps ?? 0,
+                    sleepHours: selectedElder.sleepHours ?? null
+                  });
+                }
+                if (missed.length > 0 && selectedElder?.name && caregiverPhone) {
+                  // Trigger automated SMS to caregiver if not already dispatched recently
+                  const todayStr = new Date().toISOString().split('T')[0];
+                  const dedupeKey = `cg_missed_meal_sms_${selectedElder.name}_${todayStr}`;
+                  if (!sessionStorage.getItem(dedupeKey)) {
+                    sessionStorage.setItem(dedupeKey, '1');
+                    api.post('/api/send-sms', {
+                      phone: caregiverPhone,
+                      elder_name: selectedElder.name,
+                      alert_type: 'Missed Meal Alert',
+                      message: `⚠️ HealthSpan Caregiver Alert: Senior ${selectedElder.name} has missed logging ${missed.map(m => m.label).join(', ')} today. Please check in with them.`
+                    }).catch(() => {});
+                  }
+                }
 
                 if (missed.length === 0) return null;
 
@@ -720,7 +761,7 @@ export default function CaregiverDashboard() {
                         strokeWidth="14"
                         strokeLinecap="round"
                         strokeDasharray="188.5"
-                        strokeDashoffset={188.5 * (1 - (selectedElder?.healthScore || 78) / 100)}
+                        strokeDashoffset={188.5 * (1 - (selectedElder?.healthScore ?? 0) / 100)}
                         className="transition-all duration-1000 ease-out"
                       />
                       <defs>
@@ -732,7 +773,7 @@ export default function CaregiverDashboard() {
                       </defs>
                     </svg>
                     <div className="absolute bottom-0 inset-x-0 flex flex-col items-center">
-                      <span className="text-2xl font-black text-white">{selectedElder?.healthScore || 78} <span className="text-xs font-bold text-slate-400">/ 100</span></span>
+                      <span className="text-2xl font-black text-white">{selectedElder?.healthScore ?? 0} <span className="text-xs font-bold text-slate-400">/ 100</span></span>
                     </div>
                   </div>
 
@@ -753,29 +794,29 @@ export default function CaregiverDashboard() {
                       </div>
                       <span>Water Intake:</span>
                     </div>
-                    {(selectedElder?.waterLiters || 2.5) > 4.0 && (
+                    {(selectedElder?.waterLiters ?? 0) > (selectedElder?.waterTarget ?? 4.0) && (
                       <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
-                        <Sparkles className="w-2.5 h-2.5" /> +{((selectedElder?.waterLiters || 2.5) - 4.0).toFixed(2)}L Extra
+                        <Sparkles className="w-2.5 h-2.5" /> +{((selectedElder?.waterLiters ?? 0) - (selectedElder?.waterTarget ?? 4.0)).toFixed(2)}L Extra
                       </span>
                     )}
                   </div>
                   <p className="text-xl font-black text-white">
-                    {selectedElder?.waterLiters || 2.5} <span className="text-xs font-bold text-slate-400">/ 4.0 Litres</span>
+                    {selectedElder?.waterLiters ?? 0} <span className="text-xs font-bold text-slate-400">/ {selectedElder?.waterTarget ?? 4.0} Litres</span>
                   </p>
                   <div className="space-y-1">
                     <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden border border-slate-800">
                       <div 
                         className={`h-full rounded-full transition-all duration-700 ${
-                          (selectedElder?.waterLiters || 2.5) > 4.0
+                          (selectedElder?.waterLiters ?? 0) > (selectedElder?.waterTarget ?? 4.0)
                             ? 'bg-gradient-to-r from-cyan-500 via-emerald-400 to-amber-400'
                             : 'bg-gradient-to-r from-cyan-500 to-blue-500'
                         }`}
-                        style={{ width: `${Math.min(100, (((selectedElder?.waterLiters || 2.5) / 4.0) * 100))}%` }} 
+                        style={{ width: `${Math.min(100, (((selectedElder?.waterLiters ?? 0) / (selectedElder?.waterTarget ?? 4.0)) * 100))}%` }} 
                       />
                     </div>
                     <div className="flex justify-between text-[10px] text-slate-400 font-semibold">
-                      <span>Progress: {Math.round(((selectedElder?.waterLiters || 2.5) / 4.0) * 100)}%</span>
-                      <span>Goal: 4.0 L</span>
+                      <span>Progress: {Math.round(((selectedElder?.waterLiters ?? 0) / (selectedElder?.waterTarget ?? 4.0)) * 100)}%</span>
+                      <span>Goal: {selectedElder?.waterTarget ?? 4.0} L</span>
                     </div>
                   </div>
                 </div>
@@ -790,13 +831,13 @@ export default function CaregiverDashboard() {
                       <span>Daily Walk:</span>
                     </div>
                   </div>
-                  <p className="text-xl font-black text-white">{selectedElder?.walkMinutes || 30} <span className="text-xs font-bold text-slate-400">/ 60 Mins</span></p>
+                  <p className="text-xl font-black text-white">{selectedElder?.walkMinutes ?? 0} <span className="text-xs font-bold text-slate-400">/ 60 Mins</span></p>
                   <div className="space-y-1">
                     <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden border border-slate-800">
-                      <div className="bg-gradient-to-r from-emerald-500 to-teal-500 h-full rounded-full" style={{ width: `${Math.min(100, (((selectedElder?.walkMinutes || 30) / 60) * 100))}%` }} />
+                      <div className="bg-gradient-to-r from-emerald-500 to-teal-500 h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, (((selectedElder?.walkMinutes ?? 0) / 60) * 100))}%` }} />
                     </div>
                     <div className="flex justify-between text-[10px] text-slate-400 font-semibold">
-                      <span>Progress: {Math.round(((selectedElder?.walkMinutes || 30) / 60) * 100)}%</span>
+                      <span>Progress: {Math.round(((selectedElder?.walkMinutes ?? 0) / 60) * 100)}%</span>
                       <span>Goal: 60 min</span>
                     </div>
                   </div>
@@ -812,14 +853,14 @@ export default function CaregiverDashboard() {
                       <span>Calcium Intake:</span>
                     </div>
                   </div>
-                  <p className="text-xl font-black text-emerald-400">79% <span className="text-xs font-bold text-slate-400">RDA</span></p>
+                  <p className="text-xl font-black text-emerald-400">{selectedElder?.calciumPct ?? 0}% <span className="text-xs font-bold text-slate-400">RDA</span></p>
                   <div className="space-y-1">
                     <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden border border-slate-800">
-                      <div className="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full" style={{ width: '79%' }} />
+                      <div className="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-700" style={{ width: `${selectedElder?.calciumPct ?? 0}%` }} />
                     </div>
                     <div className="flex justify-between text-[10px] text-slate-400 font-semibold">
-                      <span>Bone Target Met</span>
-                      <span>79%</span>
+                      <span>{(selectedElder?.calciumPct ?? 0) >= 70 ? 'Bone Target Met' : 'Log Calcium Meals'}</span>
+                      <span>{selectedElder?.calciumPct ?? 0}%</span>
                     </div>
                   </div>
                 </div>
@@ -834,14 +875,14 @@ export default function CaregiverDashboard() {
                       <span>Omega-3 Level:</span>
                     </div>
                   </div>
-                  <p className="text-xl font-black text-teal-400">91% <span className="text-xs font-bold text-slate-400">RDA</span></p>
+                  <p className="text-xl font-black text-teal-400">{selectedElder?.omega3Pct ?? 0}% <span className="text-xs font-bold text-slate-400">RDA</span></p>
                   <div className="space-y-1">
                     <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden border border-slate-800">
-                      <div className="bg-gradient-to-r from-teal-500 to-cyan-400 h-full rounded-full" style={{ width: '91%' }} />
+                      <div className="bg-gradient-to-r from-teal-500 to-cyan-400 h-full rounded-full transition-all duration-700" style={{ width: `${selectedElder?.omega3Pct ?? 0}%` }} />
                     </div>
                     <div className="flex justify-between text-[10px] text-slate-400 font-semibold">
                       <span>Cognitive Defense</span>
-                      <span>91%</span>
+                      <span>{selectedElder?.omega3Pct ?? 0}%</span>
                     </div>
                   </div>
                 </div>
@@ -874,7 +915,7 @@ export default function CaregiverDashboard() {
                       </span>
                     </div>
                     <div className="text-xl font-black text-blue-300">
-                      {selectedElder?.mmse_score || 28} / 30
+                      {selectedElder?.mmse_score !== null && selectedElder?.mmse_score !== undefined ? `${selectedElder.mmse_score} / 30` : 'Not Assessed'}
                     </div>
                     <p className="text-[10px] text-slate-400">
                       Table 1 Stage: Normal (30–26), Mild (25–20), Moderate (19–10), Severe (9–0).
@@ -889,7 +930,9 @@ export default function CaregiverDashboard() {
                       </span>
                     </div>
                     <div className="text-xl font-black text-amber-300">
-                      {selectedElder?.frax_major_risk || 8.5}% Major • {selectedElder?.frax_hip_risk || 1.8}% Hip
+                      {selectedElder?.frax_major_risk !== null && selectedElder?.frax_major_risk !== undefined
+                        ? `${selectedElder.frax_major_risk}% Major • ${selectedElder?.frax_hip_risk ?? 0}% Hip`
+                        : 'Not Assessed'}
                     </div>
                     <p className="text-[10px] text-slate-400">
                       Table 2 Category: Normal (&lt;10%), Moderate (10%–20%), Osteoporosis (&gt;20% or Hip ≥3%).
@@ -991,7 +1034,7 @@ export default function CaregiverDashboard() {
                     <div className="p-3 bg-slate-950 rounded-2xl border border-slate-800 space-y-1.5 text-xs text-slate-300">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-400">Recipient Phone:</span>
-                        <strong className="text-emerald-400">+91 98765 43210 (Priya Verma)</strong>
+                        <strong className="text-emerald-400">{caregiverProfile?.phone || user?.phone || '+91 98765 43210'} ({caregiverProfile?.name || 'Primary Caregiver'})</strong>
                       </div>
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-400">Digest Highlights:</span>
@@ -1003,9 +1046,10 @@ export default function CaregiverDashboard() {
                   {/* Action Button */}
                   <button
                     onClick={async () => {
+                      const cgPhone = caregiverProfile?.phone || user?.phone || '+91 98765 43210';
                       try {
                         await api.post('/api/send-sms', {
-                          phone: '+91 98765 43210',
+                          phone: cgPhone,
                           elder_name: selectedElder?.name || 'Deepan',
                           message: `HealthSpan Weekly Digest: Senior ${selectedElder?.name || 'Deepan'} has maintained a Composite Health Score of 78/100. Calcium intake: 79% RDA, Omega-3: 91% RDA. Fast food alert logged at 1:30 PM.`,
                           alert_type: 'Caregiver Weekly Digest'

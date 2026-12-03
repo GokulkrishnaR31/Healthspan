@@ -79,10 +79,48 @@ export const INDIAN_FOOD_DB = {
 
   // ── RICE, DALS & PROTEIN ──
   'rice': { name: 'Steamed Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 170, unit_prot: 3.5, unit_carb: 38.0, unit_fat: 0.5, unit_calc: 10, unit_fiber: 0.8, is_veg: true, is_fast: false, type: 'cereal' },
+  'sadam': { name: 'Steamed Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 170, unit_prot: 3.5, unit_carb: 38.0, unit_fat: 0.5, unit_calc: 10, unit_fiber: 0.8, is_veg: true, is_fast: false, type: 'cereal' },
+  'puli sadam': { name: 'Puli Sadam (Tamarind Rice)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 240, unit_prot: 4.5, unit_carb: 38.0, unit_fat: 7.5, unit_calc: 32, unit_fiber: 2.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'puliyodharai': { name: 'Puliyodharai (Tamarind Rice)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 240, unit_prot: 4.5, unit_carb: 38.0, unit_fat: 7.5, unit_calc: 32, unit_fiber: 2.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'puliyogare': { name: 'Puliyogare (Tamarind Rice)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 240, unit_prot: 4.5, unit_carb: 38.0, unit_fat: 7.5, unit_calc: 32, unit_fiber: 2.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'tamarind rice': { name: 'Tamarind Rice (Puli Sadam)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 240, unit_prot: 4.5, unit_carb: 38.0, unit_fat: 7.5, unit_calc: 32, unit_fiber: 2.2, is_veg: true, is_fast: false, type: 'cereal' },
   'curd rice': { name: 'Probiotic Curd Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 195, unit_prot: 5.5, unit_carb: 32.0, unit_fat: 4.8, unit_calc: 140, unit_fiber: 1.0, is_veg: true, is_fast: false, type: 'cereal' },
+  'thayir sadam': { name: 'Thayir Sadam (Curd Rice)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 195, unit_prot: 5.5, unit_carb: 32.0, unit_fat: 4.8, unit_calc: 140, unit_fiber: 1.0, is_veg: true, is_fast: false, type: 'cereal' },
   'lemon rice': { name: 'Lemon Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 210, unit_prot: 4.2, unit_carb: 35.0, unit_fat: 6.2, unit_calc: 22, unit_fiber: 1.8, is_veg: true, is_fast: false, type: 'cereal' },
+  'elumichai sadam': { name: 'Elumichai Sadam (Lemon Rice)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 210, unit_prot: 4.2, unit_carb: 35.0, unit_fat: 6.2, unit_calc: 22, unit_fiber: 1.8, is_veg: true, is_fast: false, type: 'cereal' },
+  'tomato rice': { name: 'Tomato Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 215, unit_prot: 4.4, unit_carb: 36.0, unit_fat: 5.8, unit_calc: 25, unit_fiber: 2.0, is_veg: true, is_fast: false, type: 'cereal' },
+  'thakkali sadam': { name: 'Thakkali Sadam (Tomato Rice)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 215, unit_prot: 4.4, unit_carb: 36.0, unit_fat: 5.8, unit_calc: 25, unit_fiber: 2.0, is_veg: true, is_fast: false, type: 'cereal' },
+  'coconut rice': { name: 'Coconut Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 245, unit_prot: 4.3, unit_carb: 34.0, unit_fat: 9.5, unit_calc: 22, unit_fiber: 2.4, is_veg: true, is_fast: false, type: 'cereal' },
+  'thengai sadam': { name: 'Thengai Sadam (Coconut Rice)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 245, unit_prot: 4.3, unit_carb: 34.0, unit_fat: 9.5, unit_calc: 22, unit_fiber: 2.4, is_veg: true, is_fast: false, type: 'cereal' },
+  'pudina rice': { name: 'Pudina Mint Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 205, unit_prot: 4.2, unit_carb: 35.0, unit_fat: 5.2, unit_calc: 35, unit_fiber: 2.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'mint rice': { name: 'Mint Rice (Pudina Sadam)', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 205, unit_prot: 4.2, unit_carb: 35.0, unit_fat: 5.2, unit_calc: 35, unit_fiber: 2.2, is_veg: true, is_fast: false, type: 'cereal' },
   'sambar rice': { name: 'Sambar Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 220, unit_prot: 6.2, unit_carb: 36.0, unit_fat: 5.5, unit_calc: 45, unit_fiber: 3.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'sambar sadam': { name: 'Sambar Sadam', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 220, unit_prot: 6.2, unit_carb: 36.0, unit_fat: 5.5, unit_calc: 45, unit_fiber: 3.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'bisibelebath': { name: 'Bisi Bele Bath', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 235, unit_prot: 6.8, unit_carb: 37.0, unit_fat: 6.2, unit_calc: 48, unit_fiber: 3.5, is_veg: true, is_fast: false, type: 'cereal' },
+  'bisi bele bath': { name: 'Bisi Bele Bath', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 235, unit_prot: 6.8, unit_carb: 37.0, unit_fat: 6.2, unit_calc: 48, unit_fiber: 3.5, is_veg: true, is_fast: false, type: 'cereal' },
   'rasam rice': { name: 'Digestive Rasam Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 180, unit_prot: 3.8, unit_carb: 34.0, unit_fat: 3.2, unit_calc: 25, unit_fiber: 1.5, is_veg: true, is_fast: false, type: 'cereal' },
+  'rasam sadam': { name: 'Rasam Sadam', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 180, unit_prot: 3.8, unit_carb: 34.0, unit_fat: 3.2, unit_calc: 25, unit_fiber: 1.5, is_veg: true, is_fast: false, type: 'cereal' },
+  'jeera rice': { name: 'Jeera Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 210, unit_prot: 4.0, unit_carb: 36.0, unit_fat: 5.5, unit_calc: 18, unit_fiber: 1.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'ghee rice': { name: 'Ghee Rice', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 245, unit_prot: 4.0, unit_carb: 36.0, unit_fat: 9.0, unit_calc: 18, unit_fiber: 1.0, is_veg: true, is_fast: false, type: 'cereal' },
+  'pulao': { name: 'Vegetable Pulao', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 230, unit_prot: 5.0, unit_carb: 36.0, unit_fat: 6.8, unit_calc: 30, unit_fiber: 2.5, is_veg: true, is_fast: false, type: 'cereal' },
+  'veg biryani': { name: 'Vegetable Biryani', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 260, unit_prot: 6.0, unit_carb: 38.0, unit_fat: 9.0, unit_calc: 38, unit_fiber: 2.8, is_veg: true, is_fast: false, type: 'cereal' },
+  'chicken biryani': { name: 'Chicken Biryani', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 310, unit_prot: 14.5, unit_carb: 36.0, unit_fat: 11.5, unit_calc: 35, unit_fiber: 1.8, is_veg: false, is_fast: false, type: 'cereal' },
+  'mutton biryani': { name: 'Mutton Biryani', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 340, unit_prot: 15.0, unit_carb: 35.0, unit_fat: 14.5, unit_calc: 38, unit_fiber: 1.8, is_veg: false, is_fast: false, type: 'cereal' },
+  'biryani': { name: 'Biryani', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 285, unit_prot: 9.5, unit_carb: 36.0, unit_fat: 10.5, unit_calc: 35, unit_fiber: 2.0, is_veg: true, is_fast: false, type: 'cereal' },
+  'kootu': { name: 'Vegetable & Dal Kootu', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 155, unit_prot: 6.5, unit_carb: 20.0, unit_fat: 4.5, unit_calc: 55, unit_fiber: 4.0, is_veg: true, is_fast: false, type: 'cereal' },
+  'poriyal': { name: 'Stir-Fried Vegetable Poriyal', category: 'Lunch', unit: 'cup', base_amount: 120, unit_cal: 110, unit_prot: 3.0, unit_carb: 12.0, unit_fat: 5.5, unit_calc: 42, unit_fiber: 3.5, is_veg: true, is_fast: false, type: 'cereal' },
+  'avial': { name: 'Mixed Vegetable Avial', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 165, unit_prot: 4.2, unit_carb: 16.0, unit_fat: 9.5, unit_calc: 65, unit_fiber: 4.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'idiyappam': { name: 'Steamed Idiyappam (String Hoppers)', category: 'Breakfast', unit: 'piece', base_amount: 1, unit_cal: 95, unit_prot: 2.0, unit_carb: 20.0, unit_fat: 0.8, unit_calc: 12, unit_fiber: 1.0, is_veg: true, is_fast: false, type: 'count' },
+  'ragi puttu': { name: 'Ragi Puttu', category: 'Breakfast', unit: 'cup', base_amount: 150, unit_cal: 215, unit_prot: 5.8, unit_carb: 40.0, unit_fat: 3.2, unit_calc: 145, unit_fiber: 4.2, is_veg: true, is_fast: false, type: 'cereal' },
+  'adai': { name: 'Protein-Rich Adai Dosa', category: 'Breakfast', unit: 'piece', base_amount: 1, unit_cal: 165, unit_prot: 6.8, unit_carb: 24.0, unit_fat: 4.5, unit_calc: 32, unit_fiber: 3.2, is_veg: true, is_fast: false, type: 'count' },
+  'paniyaram': { name: 'Kuzhi Paniyaram', category: 'Breakfast', unit: 'piece', base_amount: 1, unit_cal: 65, unit_prot: 1.8, unit_carb: 11.0, unit_fat: 1.8, unit_calc: 14, unit_fiber: 0.8, is_veg: true, is_fast: false, type: 'count' },
+  'uthappam': { name: 'Soft Vegetable Uthappam', category: 'Breakfast', unit: 'piece', base_amount: 1, unit_cal: 175, unit_prot: 4.5, unit_carb: 29.0, unit_fat: 4.2, unit_calc: 28, unit_fiber: 2.2, is_veg: true, is_fast: false, type: 'count' },
+  'rava dosa': { name: 'Crispy Rava Dosa', category: 'Breakfast', unit: 'piece', base_amount: 1, unit_cal: 165, unit_prot: 3.8, unit_carb: 26.0, unit_fat: 5.0, unit_calc: 22, unit_fiber: 1.4, is_veg: true, is_fast: false, type: 'count' },
+  'masala dosa': { name: 'Masala Dosa', category: 'Breakfast', unit: 'piece', base_amount: 1, unit_cal: 245, unit_prot: 5.5, unit_carb: 38.0, unit_fat: 7.5, unit_calc: 30, unit_fiber: 2.6, is_veg: true, is_fast: false, type: 'count' },
+  'medu vada': { name: 'Medu Vada', category: 'Evening Snacks', unit: 'piece', base_amount: 1, unit_cal: 145, unit_prot: 4.2, unit_carb: 15.0, unit_fat: 7.8, unit_calc: 22, unit_fiber: 1.8, is_veg: true, is_fast: false, type: 'count' },
+  'vada': { name: 'Crispy Dal Vada', category: 'Evening Snacks', unit: 'piece', base_amount: 1, unit_cal: 140, unit_prot: 4.0, unit_carb: 14.5, unit_fat: 7.5, unit_calc: 20, unit_fiber: 1.8, is_veg: true, is_fast: false, type: 'count' },
+  'ragi mudde': { name: 'Ragi Mudde (Finger Millet Ball)', category: 'Lunch', unit: 'piece', base_amount: 1, unit_cal: 195, unit_prot: 5.2, unit_carb: 41.0, unit_fat: 1.2, unit_calc: 165, unit_fiber: 4.5, is_veg: true, is_fast: false, type: 'count' },
+  'kambu koozh': { name: 'Kambu Koozh (Pearl Millet Porridge)', category: 'Lunch', unit: 'glass', base_amount: 200, unit_cal: 155, unit_prot: 4.8, unit_carb: 30.0, unit_fat: 1.8, unit_calc: 45, unit_fiber: 3.0, is_veg: true, is_fast: false, type: 'liquid' },
   'rasam': { name: 'Digestive Rasam', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 45, unit_prot: 1.2, unit_carb: 7.5, unit_fat: 1.0, unit_calc: 20, unit_fiber: 1.0, is_veg: true, is_fast: false, type: 'liquid' },
   'khichdi': { name: 'Moong Dal Khichdi', category: 'Dinner', unit: 'cup', base_amount: 150, unit_cal: 210, unit_prot: 7.5, unit_carb: 36.0, unit_fat: 4.2, unit_calc: 40, unit_fiber: 3.5, is_veg: true, is_fast: false, type: 'cereal' },
   'dal': { name: 'Yellow Moong Dal', category: 'Lunch', unit: 'cup', base_amount: 150, unit_cal: 140, unit_prot: 8.2, unit_carb: 20.0, unit_fat: 3.0, unit_calc: 35, unit_fiber: 4.5, is_veg: true, is_fast: false, type: 'curry' },
@@ -161,13 +199,33 @@ export function fastParseMealText(text = '', fallbackSlot = 'Lunch') {
     else if (/\b(pieces?|pcs|nos?)\b/i.test(clause)) detectedUnit = 'piece';
 
     let matchedEntry = null;
+    let matchedKey = '';
     const sortedDbKeys = Object.keys(INDIAN_FOOD_DB).sort((a, b) => b.length - a.length);
     for (const key of sortedDbKeys) {
       const re = new RegExp(`\\b${key}\\b`, 'i');
       if (re.test(clause)) {
         matchedEntry = INDIAN_FOOD_DB[key];
+        matchedKey = key;
         break;
       }
+    }
+
+    // Extract clean dish name from the clause so custom dishes (e.g. "Puli Sadam", "Beetroot Poriyal")
+    // keep their exact entered name instead of getting overwritten to a generic base word like "Steamed Rice"
+    const cleanDishText = clause
+      .replace(/\b(i ate|i had|had|ate|consumed|drank|for breakfast|for lunch|for dinner|for snacks?|today|this morning|tonight|afternoon)\b/gi, ' ')
+      .replace(/(\d+(\.\d+)?)/g, ' ')
+      .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|half|quarter|a|an|the|some|little|of|with|ml|milliliters?|millilitres?|litres?|liters?|l|grams?|gms?|g|kilos?|kilograms?|kg|glass|glasses|tumbler|tumblers|cups?|katori|katoris|bowls?|tablespoons?|tbsp|teaspoons?|tsp|slices?|pieces?|pcs|nos?)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const toTitleCase = (str) => str.replace(/\b\w/g, (c) => c.toUpperCase());
+    const GENERIC_BASE_KEYS = new Set(['rice', 'sadam', 'saadam', 'dosa', 'idli', 'roti', 'chapati', 'dal', 'curry', 'soup', 'milk', 'tea', 'coffee', 'porridge', 'kanji', 'upma', 'pongal', 'vada', 'paratha', 'biryani', 'pulao', 'poriyal', 'kootu']);
+
+    // If unknown OR user entered a more specific multi-word dish not in dictionary (e.g. "beetroot poriyal", "paneer tikka"),
+    // return null for this clause so VoiceMealModal routes it to Gemini AI (/api/analyze-food-text) for real dynamic nutrition!
+    if (!matchedEntry || (GENERIC_BASE_KEYS.has(matchedKey) && cleanDishText.split(' ').length > matchedKey.split(' ').length)) {
+      matchedEntry = null;
     }
 
     if (matchedEntry) {

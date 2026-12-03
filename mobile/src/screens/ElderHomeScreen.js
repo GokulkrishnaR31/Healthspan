@@ -13,9 +13,9 @@ import SafeIcon from '../components/SafeIcon';
 import { elderApi } from '../services/api';
 import { calculatePersonalizedHydration } from '../utils/hydrationCalculator';
 
-export default function ElderHomeScreen({ navigation }) {
+export default function ElderHomeScreen({ user, navigation }) {
   const [profile] = useState({
-    name: 'Deepan Kumar',
+    name: user?.name || user?.email || 'Senior',
     age: 68,
     weight_kg: 64,
     gender: 'Male',
@@ -39,7 +39,7 @@ export default function ElderHomeScreen({ navigation }) {
   const handleSosPress = async () => {
     Alert.alert(
       '🚨 Trigger Emergency SOS?',
-      'This will instantly dispatch your live GPS location & medical profile to your family caregiver via WhatsApp & SMS.',
+      'This will send an emergency text to your linked caregiver(s). It does not share your location.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -47,14 +47,15 @@ export default function ElderHomeScreen({ navigation }) {
           style: 'destructive',
           onPress: async () => {
             try {
-              await elderApi.triggerEmergencySos({
+              const { data } = await elderApi.triggerEmergencySos({
                 elderName: profile.name,
                 careCode: profile.careCode,
                 timestamp: new Date().toISOString(),
               });
-              Alert.alert('✅ SOS Dispatched', 'Emergency alert successfully sent to your caregiver (Priya Verma - Son/Daughter).');
+              Alert.alert(data.status === 'partial' ? 'SOS Partially Sent' : '✅ SOS Dispatched', data.message);
             } catch (err) {
-              Alert.alert('✅ SOS Dispatched', 'Emergency broadcast sent to all linked caregivers.');
+              const errorMessage = err.response?.data?.detail || err.message || 'The emergency alert could not be sent.';
+              Alert.alert('SOS Not Sent', errorMessage);
             }
           },
         },

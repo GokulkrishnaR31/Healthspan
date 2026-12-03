@@ -11,7 +11,7 @@ import {
   StatusBar,
 } from 'react-native';
 import SafeIcon from '../components/SafeIcon';
-import api from '../services/api';
+import api, { setAuthToken } from '../services/api';
 
 export default function LoginScreen({ onLoginSuccess }) {
   const [role, setRole] = useState('elder'); // 'elder' | 'caregiver' | 'admin'
@@ -41,15 +41,16 @@ export default function LoginScreen({ onLoginSuccess }) {
         expected_role: role,
       });
 
-      if (res?.data?.user) {
+      if (res?.data?.user && res?.data?.access_token) {
         if (res.data.user.role && res.data.user.role.toLowerCase() !== role.toLowerCase()) {
           const userRoleFormatted = res.data.user.role.charAt(0).toUpperCase() + res.data.user.role.slice(1);
           Alert.alert('Role Access Error', `This account is registered as a ${userRoleFormatted}. Please switch to the ${userRoleFormatted} role tab.`);
           return;
         }
+        setAuthToken(res.data.access_token);
         onLoginSuccess(res.data.user);
       } else {
-        Alert.alert('Authentication Failed', 'Unable to authenticate. Please check your credentials.');
+        Alert.alert('Authentication Failed', 'The server response did not include a valid user session. Please try again.');
       }
     } catch (err) {
       const errorMsg = err.response?.data?.detail || err.message || 'Invalid email or password. Please verify your credentials.';

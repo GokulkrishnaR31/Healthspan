@@ -7,7 +7,8 @@ import DailyHistoryCharts from '../../components/DailyHistoryCharts';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
-import { profileApi, mealLogApi, activityApi, vitalsApi, emergencyContactApi } from '../../services/api';
+import { usePageTransition } from '../../context/TransitionContext';
+import api, { profileApi, mealLogApi, activityApi, vitalsApi, emergencyContactApi } from '../../services/api';
 import DailyWisdomRemedyModal from '../../components/DailyWisdomRemedyModal';
 import { getDailyWisdom } from '../../data/dailyWisdomData';
 import {
@@ -19,15 +20,34 @@ import {
   TrendingUp, TrendingDown, Award, BarChart2
 } from 'lucide-react';
 import { getMissedMeals, checkAndDispatchMissedMealAlerts, getMissingActivityAlerts, checkAndDispatchActivityAlerts } from '../../utils/missedMealAlertChecker';
+import { getElderGender } from '../../utils/avatarHelper';
+import {
+  SleepTrackerIllustration,
+  WalkingTrackerIllustration,
+  HydrationTrackerIllustration,
+  MealNutritionIllustration,
+  HeartVitalsIllustration,
+  BoneHealthIllustration,
+  BrainMemoryIllustration,
+  MedicationReminderIllustration,
+  PendingBellIllustration,
+  NutritionScoreIllustration,
+  DietSparklesIllustration,
+  SunWisdomIllustration,
+  MealStatusIllustration,
+} from '../../components/animations/ElderHealthAnimations';
 
 export default function ElderMobileHome() {
   const { t } = useLanguage();
   const { isDark } = useTheme();
   const navigate = useNavigate();
+  const { navigateWithTransition } = usePageTransition();
   const { user } = useAuth();
 
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+  const [voiceModalTarget, setVoiceModalTarget] = useState({ date: '', slot: '' });
   const [isVitalsModalOpen, setIsVitalsModalOpen] = useState(false);
+  const [vitalsModalTargetDate, setVitalsModalTargetDate] = useState('');
   const [fastingSafetyModalOpen, setFastingSafetyModalOpen] = useState(false);
   const [isWisdomModalOpen, setIsWisdomModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -42,24 +62,28 @@ export default function ElderMobileHome() {
 
   // Dynamic User Storage Key
   const userKey = (user?.email || user?.id || 'guest').toLowerCase();
-  const todayStr = new Date().toISOString().split('T')[0];
+  const pad2Init = (n) => String(n).padStart(2, '0');
+  const dInit = new Date();
+  const todayStr = `${dInit.getFullYear()}-${pad2Init(dInit.getMonth() + 1)}-${pad2Init(dInit.getDate())}`;
 
   // Elder Profile State
   const [profile, setProfile] = useState(() => {
-    const savedUserProf = localStorage.getItem(`elder_profile_${userKey}`) || localStorage.getItem('elder_profile');
+    const fallbackName = user?.name || (user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : 'Senior User');
+    const fallbackGender = user?.gender || getElderGender(null, fallbackName, user?.email);
+    const savedUserProf = localStorage.getItem(`elder_profile_${userKey}`);
     if (savedUserProf) {
       try {
         const parsed = JSON.parse(savedUserProf);
         if (parsed && Object.keys(parsed).length > 0) {
           return {
-            name: parsed.name && !/gkeditz/i.test(parsed.name) ? parsed.name : 'Shanthi Palani',
-            age: parsed.age || 68,
-            gender: parsed.gender || 'Female',
-            heightCm: parsed.heightCm || 158,
-            weightKg: parsed.weightKg || 58,
-            conditions: parsed.conditions || ['Diabetes', 'Hypertension', 'Digestion'],
+            name: parsed.name || fallbackName,
+            age: parsed.age || user?.age || null,
+            gender: parsed.gender || fallbackGender,
+            heightCm: parsed.heightCm || null,
+            weightKg: parsed.weightKg || null,
+            conditions: parsed.conditions || [],
             chewability: parsed.chewability || 'Soft Meals',
-            regionalCuisine: parsed.regionalCuisine || 'Tamil Nadu (South Indian)',
+            regionalCuisine: parsed.regionalCuisine || 'Pan-Indian Balanced',
             dietType: parsed.dietType || 'Vegetarian',
             fastingRoutine: parsed.fastingRoutine || 'None',
           };
@@ -67,12 +91,12 @@ export default function ElderMobileHome() {
       } catch (e) {}
     }
     return {
-      name: (user?.email && /gkeditz/i.test(user.email)) || (user?.name && /gkeditz/i.test(user.name)) ? 'Shanthi Palani' : (user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : (user?.name || 'Shanthi Palani')),
-      age: 68,
-      gender: 'Female',
-      heightCm: 158,
-      weightKg: 58,
-      conditions: ['Diabetes', 'Hypertension', 'Digestion'],
+      name: fallbackName,
+      age: user?.age || null,
+      gender: fallbackGender,
+      heightCm: null,
+      weightKg: null,
+      conditions: [],
       chewability: 'Soft Meals',
       regionalCuisine: 'Pan-Indian Balanced',
       dietType: 'Vegetarian',
@@ -85,6 +109,36 @@ export default function ElderMobileHome() {
     const saved = localStorage.getItem(`is_fasting_${userKey}_today`);
     return saved !== null ? JSON.parse(saved) : false;
   });
+
+  // Linked Caregiver Phone (fetched from real /api/elder/care-team)
+  const [linkedCaregiverPhone, setLinkedCaregiverPhone] = useState(() => {
+    try {
+      const savedTeam = JSON.parse(localStorage.getItem('attached_caregivers') || '[]');
+      const firstPhone = Array.isArray(savedTeam) ? savedTeam.find(c => c.phone && !c.phone.includes('98765 43210'))?.phone : '';
+      return firstPhone || '';
+    } catch (e) {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    let active = true;
+    api.get('/api/elder/care-team').then(res => {
+      if (!active) return;
+      const team = res?.data?.care_team || [];
+      if (Array.isArray(team)) {
+        localStorage.setItem('attached_caregivers', JSON.stringify(team));
+        const realCg = team.find(c => c.phone && !c.phone.includes('98765 43210'));
+        if (realCg?.phone) {
+          setLinkedCaregiverPhone(realCg.phone);
+          localStorage.setItem('caregiver_phone', realCg.phone);
+        } else {
+          setLinkedCaregiverPhone('');
+        }
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [userKey]);
 
   // Today's Vitals (null if not logged yet)
   const [todayVitals, setTodayVitals] = useState(() => {
@@ -103,6 +157,15 @@ export default function ElderMobileHome() {
   // Vitals 7-day History
   const [vitalsHistory, setVitalsHistory] = useState([]);
   const [activityHistory, setActivityHistory] = useState([]);
+
+  // Clinical Health Assessment State (MMSE & FRAX)
+  const [clinicalAssessment, setClinicalAssessment] = useState(() => {
+    try {
+      const raw = localStorage.getItem(`clinical_assessment_${userKey}`) || localStorage.getItem('clinical_assessment');
+      if (raw) return JSON.parse(raw);
+    } catch (e) {}
+    return null;
+  });
 
   // Today Activity & Sleep Tracking (0 if not logged)
   const [todayActivity, setTodayActivity] = useState(() => {
@@ -124,6 +187,45 @@ export default function ElderMobileHome() {
   });
   const targetLiters = 2.6;
 
+  // 3-Time Water Intake State: Breakfast, Lunch, Dinner
+  const [mealWater, setMealWater] = useState(() => {
+    const savedDate = localStorage.getItem(`today_water_${userKey}_date`);
+    const savedMealWater = localStorage.getItem(`today_meal_water_${userKey}`);
+    if (savedDate === todayStr && savedMealWater) {
+      try {
+        return {
+          breakfast: 0,
+          lunch: 0,
+          dinner: 0,
+          snacks: 0,
+          ...JSON.parse(savedMealWater)
+        };
+      } catch (e) {}
+    }
+    return { breakfast: 0, lunch: 0, dinner: 0, snacks: 0 };
+  });
+
+  const [waterMode, setWaterMode] = useState('meals'); // 'meals' | 'total'
+  const [waterPromptCategory, setWaterPromptCategory] = useState(null);
+
+  const updateMealWater = (mealType, amt) => {
+    const validAmt = Math.max(Number(Number(amt).toFixed(2)), 0);
+    const updated = {
+      ...mealWater,
+      [mealType]: validAmt
+    };
+    setMealWater(updated);
+    localStorage.setItem(`today_water_${userKey}_date`, localTodayStr);
+    localStorage.setItem(`today_meal_water_${userKey}`, JSON.stringify(updated));
+    const total = Number((updated.breakfast + updated.lunch + updated.dinner + (updated.snacks || 0)).toFixed(2));
+    updateWaterBackend(total, updated);
+  };
+
+  const addMealWater = (mealType, delta = 0.25) => {
+    const curr = mealWater[mealType] || 0;
+    updateMealWater(mealType, curr + delta);
+  };
+
   // Logged Meals (Dynamic Real-Time State, empty array if none logged)
   const [mealViewFilter, setMealViewFilter] = useState('today'); // 'today' | 'all'
   const [loggedMeals, setLoggedMeals] = useState(() => {
@@ -133,20 +235,29 @@ export default function ElderMobileHome() {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((m, i) => {
+          const initSeen = new Set();
+          const cleanInit = [];
+          for (const m of parsed) {
             const mDate = m.date || (m.logged_at ? m.logged_at.split('T')[0] : (m.createdAt ? m.createdAt.split('T')[0] : todayStr));
-            return {
-              id: m._id || m.id || `m_${i}`,
-              name: m.name || m.meal_name,
-              category: m.category || m.meal_type || 'Lunch',
-              calories: Number(m.calories) || Number(m.nutrition_facts?.calories) || 0,
-              protein: Number(m.protein) || Number(m.nutrition_facts?.protein_g) || 0,
-              time: m.time || (m.logged_at ? new Date(m.logged_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
-              date: mDate,
-              logged_at: m.logged_at || m.createdAt || new Date().toISOString(),
-              tag: m.tag || 'Balanced'
-            };
-          });
+            const mName = (m.name || m.meal_name || '').trim().toLowerCase();
+            const mCat = (m.category || m.meal_type || '').trim().toLowerCase();
+            const key = `${mName}_${mCat}_${mDate}`;
+            if (!initSeen.has(key)) {
+              initSeen.add(key);
+              cleanInit.push({
+                id: m._id || m.id || `m_${cleanInit.length}`,
+                name: m.name || m.meal_name || 'Logged Meal',
+                category: m.category || m.meal_type || 'Lunch',
+                calories: Number(m.calories) || Number(m.nutrition_facts?.calories) || 0,
+                protein: Number(m.protein) || Number(m.nutrition_facts?.protein_g) || 0,
+                time: m.time || (m.logged_at ? new Date(m.logged_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+                date: mDate,
+                logged_at: m.logged_at || m.createdAt || new Date().toISOString(),
+                tag: m.tag || 'Balanced'
+              });
+            }
+          }
+          return cleanInit;
         }
       } catch (e) {}
     }
@@ -154,17 +265,23 @@ export default function ElderMobileHome() {
   });
 
   // Water Backend Sync & Real-Time Broadcast
-  const updateWaterBackend = async (newVal) => {
+  const updateWaterBackend = async (newVal, customMealWater = null) => {
     const rounded = Number(newVal.toFixed(2));
     setWaterLiters(rounded);
     localStorage.setItem(`today_water_${userKey}_date`, todayStr);
     localStorage.setItem(`today_water_${userKey}_liters`, rounded.toString());
-    window.dispatchEvent(new Event('healthspan:sync'));
     try {
-      await activityApi.logActivity({ elder_name: profile.name || user?.name || 'Senior', water_liters: rounded, water_glasses: Math.round(rounded / 0.25) });
+      await activityApi.logActivity({
+        elder_name: profile.name || user?.name || 'Senior',
+        water_liters: rounded,
+        water_glasses: Math.round(rounded / 0.25),
+        ...(customMealWater ? { meal_water: customMealWater } : {}),
+        logged_date: todayStr
+      });
     } catch (e) {
       console.warn('Water sync notice:', e);
     }
+    window.dispatchEvent(new Event('healthspan:sync'));
   };
 
   const addWater = (amt = 0.25) => updateWaterBackend(Number((waterLiters + amt).toFixed(2)));
@@ -172,8 +289,15 @@ export default function ElderMobileHome() {
 
   // Fast Parallel Backend & Local Cache Hydration
   const refreshAllData = async () => {
-    const currentTodayStr = new Date().toISOString().split('T')[0];
+    const pad2Now = (n) => String(n).padStart(2, '0');
+    const dLocalNow = new Date();
+    const currentTodayStr = `${dLocalNow.getFullYear()}-${pad2Now(dLocalNow.getMonth() + 1)}-${pad2Now(dLocalNow.getDate())}`;
     const currentUserKey = (user?.email || user?.id || 'guest').toLowerCase();
+
+    try {
+      const savedFast = localStorage.getItem(`is_fasting_${currentUserKey}_today`);
+      if (savedFast !== null) setIsFastingToday(JSON.parse(savedFast));
+    } catch (e) {}
 
     // 1. Instant local cache restore
     const userStorageKey = `logged_meals_${currentUserKey}`;
@@ -182,7 +306,7 @@ export default function ElderMobileHome() {
     const savedLocalMeals = [];
     for (const m of rawLocal) {
       const mDate = m.date || (m.logged_at ? m.logged_at.split('T')[0] : (m.createdAt ? m.createdAt.split('T')[0] : currentTodayStr));
-      const uKey = `${(m.name || m.meal_name || '').trim().toLowerCase()}_${(m.category || m.meal_type || '').trim().toLowerCase()}_${mDate}_${m.time || ''}`;
+      const uKey = `${(m.name || m.meal_name || '').trim().toLowerCase()}_${(m.category || m.meal_type || '').trim().toLowerCase()}_${mDate}`;
       if (!seenLocalKeys.has(uKey)) {
         seenLocalKeys.add(uKey);
         savedLocalMeals.push({
@@ -191,6 +315,7 @@ export default function ElderMobileHome() {
           category: m.category || m.meal_type || 'Lunch',
           calories: Number(m.calories) || Number(m.nutrition_facts?.calories) || 0,
           protein: Number(m.protein_g || m.protein) || Number(m.nutrition_facts?.protein_g) || 0,
+          water_liters: Number(m.water_liters) || 0,
           time: m.time || (m.logged_at ? new Date(m.logged_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
           date: mDate,
           logged_at: m.logged_at || m.createdAt || new Date().toISOString(),
@@ -221,36 +346,56 @@ export default function ElderMobileHome() {
     const savedWater = localStorage.getItem(`today_water_${currentUserKey}_liters`);
     if (savedWaterDate === currentTodayStr && savedWater !== null && savedWater !== undefined) {
       setWaterLiters(Number(savedWater));
+      try {
+        const savedMW = localStorage.getItem(`today_meal_water_${currentUserKey}`);
+        if (savedMW) setMealWater({ breakfast: 0, lunch: 0, dinner: 0, snacks: 0, ...JSON.parse(savedMW) });
+      } catch (e) {}
     } else if (savedWaterDate !== currentTodayStr) {
       setWaterLiters(0);
+      setMealWater({ breakfast: 0, lunch: 0, dinner: 0, snacks: 0 });
     }
+
+    try {
+      const rawClin = localStorage.getItem(`clinical_assessment_${currentUserKey}`) || localStorage.getItem('clinical_assessment');
+      if (rawClin) setClinicalAssessment(JSON.parse(rawClin));
+    } catch (e) {}
 
     // 2. Parallel network fetch
     try {
       const seniorName = profile.name || user?.name || user?.first_name || 'Senior';
-      const [profRes, mealRes, vitRes, vitHistRes, actRes] = await Promise.allSettled([
+      const [profRes, mealRes, vitRes, vitHistRes, actRes, actTodayRes] = await Promise.allSettled([
         profileApi.getProfile(),
         mealLogApi.list(),
         vitalsApi.getToday({ elder_name: seniorName }),
         vitalsApi.getHistory({ elder_name: seniorName }),
-        activityApi.getHistory({ elder_name: seniorName })
+        activityApi.getHistory({ elder_name: seniorName }),
+        activityApi.getToday({ elder_name: seniorName, date: currentTodayStr })
       ]);
 
       if (profRes.status === 'fulfilled' && profRes.value?.data) {
         const d = profRes.value.data;
         const resolvedName = d.name || user?.name || (user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : 'Senior');
-        setProfile({
+        const resolvedProfile = {
           name: resolvedName,
           age: d.age || 68,
           gender: d.gender || 'Male',
           heightCm: d.height_cm || d.heightCm || 169,
           weightKg: d.weight_kg || d.weightKg || 64,
-          conditions: d.conditions || ['Diabetes', 'Digestion'],
+          conditions: d.conditions || [],
           chewability: d.chewability || 'Soft Meals',
           regionalCuisine: d.regional_cuisine || d.regionalCuisine || 'Pan-Indian Balanced',
           dietType: d.diet_type || 'Vegetarian',
           fastingRoutine: d.fasting_routine || d.fastingRoutine || 'None',
-        });
+          medications: d.medications || [],
+          createdAt: d.account_created_at || d.createdAt || user?.createdAt || null,
+        };
+        setProfile(resolvedProfile);
+        // Persist to localStorage so chatbot and other components can read it
+        const currentUserEmail = (user?.email || '').toLowerCase();
+        if (currentUserEmail) {
+          localStorage.setItem(`elder_profile_${currentUserEmail}`, JSON.stringify(resolvedProfile));
+        }
+        localStorage.setItem('elder_profile', JSON.stringify(resolvedProfile));
       }
 
       const rawBackend = (mealRes.status === 'fulfilled' && Array.isArray(mealRes.value?.data)) ? mealRes.value.data : [];
@@ -262,6 +407,7 @@ export default function ElderMobileHome() {
           category: m.meal_type || m.category || 'Lunch',
           calories: Number(m.calories) || Number(m.nutrition_facts?.calories) || 0,
           protein: Number(m.protein_g || m.protein) || Number(m.nutrition_facts?.protein_g) || 0,
+          water_liters: Number(m.water_liters) || 0,
           time: m.time || new Date(m.logged_at || m.createdAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           date: mDate,
           logged_at: m.logged_at || m.createdAt || new Date().toISOString(),
@@ -269,17 +415,46 @@ export default function ElderMobileHome() {
         };
       });
 
-      const allCombined = [...savedLocalMeals, ...backendMeals];
+      const allCombined = [...backendMeals, ...savedLocalMeals];
       const finalSeen = new Set();
       const mergedFinalMeals = [];
       for (const m of allCombined) {
-        const uKey = `${(m.name || '').trim().toLowerCase()}_${(m.category || '').trim().toLowerCase()}_${m.date}_${m.time || ''}`;
+        const uKey = `${(m.name || m.meal_name || '').trim().toLowerCase()}_${(m.category || m.meal_type || '').trim().toLowerCase()}_${m.date}`;
         if (!finalSeen.has(uKey)) {
           finalSeen.add(uKey);
           mergedFinalMeals.push(m);
         }
       }
       setLoggedMeals(mergedFinalMeals);
+      localStorage.setItem(userStorageKey, JSON.stringify(mergedFinalMeals));
+      localStorage.setItem('logged_meals', JSON.stringify(mergedFinalMeals));
+
+      // Sync today's meal-linked water from mergedFinalMeals if local mealWater is empty
+      try {
+        const todayMealList = mergedFinalMeals.filter((m) => (m.date || '').split('T')[0] === currentTodayStr);
+        const mealSlotSums = { breakfast: 0, lunch: 0, dinner: 0, snacks: 0 };
+        for (const m of todayMealList) {
+          const w = Number(m.water_liters) || 0;
+          if (w > 0) {
+            const cat = (m.category || m.meal_type || '').toLowerCase();
+            if (cat.includes('breakfast')) mealSlotSums.breakfast = Number((mealSlotSums.breakfast + w).toFixed(2));
+            else if (cat.includes('dinner')) mealSlotSums.dinner = Number((mealSlotSums.dinner + w).toFixed(2));
+            else if (cat.includes('snack')) mealSlotSums.snacks = Number((mealSlotSums.snacks + w).toFixed(2));
+            else mealSlotSums.lunch = Number((mealSlotSums.lunch + w).toFixed(2));
+          }
+        }
+        const sumFromMeals = Number((mealSlotSums.breakfast + mealSlotSums.lunch + mealSlotSums.dinner + mealSlotSums.snacks).toFixed(2));
+        if (sumFromMeals > 0) {
+          const curLocalW = Number(localStorage.getItem(`today_water_${currentUserKey}_liters`) || 0);
+          if (curLocalW === 0) {
+            setMealWater(mealSlotSums);
+            setWaterLiters(sumFromMeals);
+            localStorage.setItem(`today_water_${currentUserKey}_date`, currentTodayStr);
+            localStorage.setItem(`today_meal_water_${currentUserKey}`, JSON.stringify(mealSlotSums));
+            localStorage.setItem(`today_water_${currentUserKey}_liters`, String(sumFromMeals));
+          }
+        }
+      } catch (e) {}
 
       if (vitRes.status === 'fulfilled' && vitRes.value?.data && (vitRes.value.data.bp_systolic || vitRes.value.data.blood_sugar || vitRes.value.data.pulse)) {
         setTodayVitals(vitRes.value.data);
@@ -289,15 +464,75 @@ export default function ElderMobileHome() {
         setVitalsHistory(vitHistRes.value.data);
       }
 
+      const backendTodayAct = actTodayRes?.status === 'fulfilled' ? actTodayRes.value?.data : null;
+      if (backendTodayAct && (Number(backendTodayAct.water_liters) > 0 || backendTodayAct.is_logged)) {
+        const backendW = Number(Number(backendTodayAct.water_liters || 0).toFixed(2));
+        if (backendW > 0) {
+          setWaterLiters(backendW);
+          localStorage.setItem(`today_water_${currentUserKey}_date`, currentTodayStr);
+          localStorage.setItem(`today_water_${currentUserKey}_liters`, String(backendW));
+        }
+        if (backendTodayAct.meal_water) {
+          const mw = {
+            breakfast: Number(backendTodayAct.meal_water.breakfast || 0),
+            lunch: Number(backendTodayAct.meal_water.lunch || 0),
+            dinner: Number(backendTodayAct.meal_water.dinner || 0),
+            snacks: Number(backendTodayAct.meal_water.snacks || 0)
+          };
+          const mwSum = mw.breakfast + mw.lunch + mw.dinner + mw.snacks;
+          if (mwSum > 0) {
+            setMealWater(mw);
+            localStorage.setItem(`today_meal_water_${currentUserKey}`, JSON.stringify(mw));
+          }
+        }
+        if (backendTodayAct.walk_minutes > 0 || (backendTodayAct.sleep_hours !== null && backendTodayAct.sleep_hours > 0)) {
+          setTodayActivity(prev => {
+            const mergedToday = {
+              walkMinutes: Math.max(prev.walkMinutes || 0, backendTodayAct.walk_minutes || 0),
+              steps: Math.max(prev.steps || 0, backendTodayAct.steps || (backendTodayAct.walk_minutes ? backendTodayAct.walk_minutes * 100 : 0)),
+              sleepHours: (backendTodayAct.sleep_hours !== null && backendTodayAct.sleep_hours > 0) ? backendTodayAct.sleep_hours : prev.sleepHours
+            };
+            localStorage.setItem(`activity_${currentUserKey}_${currentTodayStr}`, JSON.stringify(mergedToday));
+            return mergedToday;
+          });
+        }
+      }
+
       if (actRes.status === 'fulfilled' && actRes.value?.data && Array.isArray(actRes.value.data)) {
         setActivityHistory(actRes.value.data);
-        if (actRes.value.data.length > 0) {
-          const topAct = actRes.value.data[actRes.value.data.length - 1];
-          setTodayActivity({
-            walkMinutes: topAct.walk_minutes || 0,
-            steps: topAct.steps || 0,
-            sleepHours: topAct.sleep_hours || 0
-          });
+        const todayActEntry = actRes.value.data.find(a => a.logged_date === currentTodayStr) ||
+          (actRes.value.data.length > 0 && actRes.value.data[actRes.value.data.length - 1].logged_date === currentTodayStr 
+            ? actRes.value.data[actRes.value.data.length - 1] 
+            : null);
+
+        if (todayActEntry && Number(todayActEntry.water_liters) > 0) {
+          const localW = Number(localStorage.getItem(`today_water_${currentUserKey}_liters`) || 0);
+          if (localW === 0) {
+            const backendW = Number(Number(todayActEntry.water_liters).toFixed(2));
+            setWaterLiters(backendW);
+            localStorage.setItem(`today_water_${currentUserKey}_date`, currentTodayStr);
+            localStorage.setItem(`today_water_${currentUserKey}_liters`, String(backendW));
+          }
+        }
+        if (todayActEntry && (todayActEntry.walk_minutes > 0 || (todayActEntry.sleep_hours !== null && todayActEntry.sleep_hours > 0))) {
+          const updatedToday = {
+            walkMinutes: todayActEntry.walk_minutes || 0,
+            steps: todayActEntry.steps || (todayActEntry.walk_minutes ? todayActEntry.walk_minutes * 100 : 0),
+            sleepHours: todayActEntry.sleep_hours || 0
+          };
+          setTodayActivity(updatedToday);
+          localStorage.setItem(`activity_${userKey}_${currentTodayStr}`, JSON.stringify(updatedToday));
+        } else {
+          // If backend didn't return today's entry, keep locally saved data from localStorage
+          const saved = localStorage.getItem(`activity_${userKey}_${currentTodayStr}`);
+          if (saved) {
+            try {
+              const parsed = JSON.parse(saved);
+              if (parsed && (parsed.walkMinutes > 0 || (parsed.sleepHours !== null && parsed.sleepHours > 0))) {
+                setTodayActivity(parsed);
+              }
+            } catch (e) {}
+          }
         }
       }
     } catch (err) {
@@ -309,11 +544,31 @@ export default function ElderMobileHome() {
 
   useEffect(() => {
     refreshAllData();
+
+    const handleActivityUpdated = (e) => {
+      const saved = localStorage.getItem(`activity_${userKey}_${currentTodayStr}`);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          setTodayActivity(parsed);
+        } catch (err) {}
+      } else if (e?.detail) {
+        setTodayActivity(prev => ({
+          ...prev,
+          walkMinutes: e.detail.walkMinutes ?? prev.walkMinutes,
+          steps: e.detail.steps ?? prev.steps,
+          sleepHours: e.detail.sleepHours ?? prev.sleepHours
+        }));
+      }
+    };
+
     window.addEventListener('healthspan:sync', refreshAllData);
+    window.addEventListener('activity:updated', handleActivityUpdated);
     window.addEventListener('storage', refreshAllData);
     const interval = setInterval(refreshAllData, 10000); // 10s live background poll
     return () => {
       window.removeEventListener('healthspan:sync', refreshAllData);
+      window.removeEventListener('activity:updated', handleActivityUpdated);
       window.removeEventListener('storage', refreshAllData);
       clearInterval(interval);
     };
@@ -347,29 +602,43 @@ export default function ElderMobileHome() {
     setIsFastingToday(status);
     localStorage.setItem(`is_fasting_${userKey}_today`, JSON.stringify(status));
     window.dispatchEvent(new Event('healthspan:sync'));
-    if (status) setFastingSafetyModalOpen(true);
+    if (status) {
+      setFastingSafetyModalOpen(true);
+      // Automatically send SMS Notification to linked Caregiver regarding Fasting Routine
+      try {
+        const elderDisplayName = profile?.name || user?.first_name || 'Senior';
+        const targetPhone = linkedCaregiverPhone;
+        if (targetPhone && targetPhone.replace(/\D/g, '').slice(-10) !== '9876543210') {
+          api.post('/api/send-sms', {
+            phone: targetPhone,
+            elder_name: elderDisplayName,
+            alert_type: 'Fasting Routine Alert',
+            message: `🕉️ HealthSpan Fasting Alert: ${elderDisplayName} has declared a Fasting Routine today. Please monitor their hydration and ensure they have light fruits or tender coconut water.`
+          }).catch(() => {});
+        }
+      } catch (e) {}
+    }
   };
 
-  const handleMealSaved = (newFoods) => {
-    const todayDateStr = new Date().toISOString().split('T')[0];
-    const formatted = newFoods.map((f, i) => ({
-      id: f.id || 'm_' + Date.now() + '_' + i,
-      name: f.name || f.meal_name,
-      category: f.category || 'Evening Snacks',
-      calories: Number(f.nutrition_facts?.calories) || Number(f.calories) || 220,
-      protein: Number(f.nutrition_facts?.protein_g) || Number(f.protein) || 8,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      date: todayDateStr,
-      logged_at: new Date().toISOString(),
-      tag: 'Doctor Approved'
-    }));
-    setLoggedMeals((prev) => {
-      const next = [...formatted, ...prev];
-      const userStorageKey = `logged_meals_${userKey}`;
-      localStorage.setItem(userStorageKey, JSON.stringify(next));
-      window.dispatchEvent(new Event('healthspan:sync'));
-      return next;
-    });
+  const handleMealSaved = (meals = []) => {
+    // VoiceMealModal has already persisted new meals to localStorage with deduplication.
+    // Trigger refreshAllData immediately to update state without double-inserting.
+    refreshAllData();
+
+    const category = meals[meals.length - 1]?.category?.toLowerCase() || '';
+    const promptCategory = category.includes('breakfast')
+      ? 'breakfast'
+      : category.includes('lunch')
+        ? 'lunch'
+        : category.includes('dinner')
+          ? 'dinner'
+          : category.includes('snack')
+            ? 'snacks'
+            : null;
+    if (promptCategory) {
+      setWaterPromptCategory(promptCategory);
+      setWaterMode('meals');
+    }
   };
 
   // Real-Time Nutrition computations strictly computed for TODAY
@@ -393,15 +662,29 @@ export default function ElderMobileHome() {
   const sleepPercent = Math.min(Math.round((todayActivity.sleepHours / 8.0) * 100), 100);
 
   // Overall Composite Nutrition & Vitality Score (0 - 100%)
-  const overallNutritionScore = Math.min(100, Math.round((calPercent * 0.45) + (proteinPercent * 0.35) + (waterPercent * 0.20)));
-  const scoreLabel = overallNutritionScore >= 80 ? 'EXCELLENT' : overallNutritionScore >= 50 ? 'GOOD PROGRESS' : 'NEEDS FUEL';
-  const scoreColor = overallNutritionScore >= 80 ? '#10b981' : overallNutritionScore >= 50 ? '#f59e0b' : '#ef4444';
+  const hasLoggedMealsToday = todayMeals.length > 0;
+  const hasFluidsToday = waterLiters > 0;
+  const hasActualIntakeToday = hasLoggedMealsToday || hasFluidsToday;
 
-  // ── Persist today's score to localStorage every time it changes ──
-  // This enables the 7-day daily comparison chart
+  const overallNutritionScore = hasActualIntakeToday
+    ? Math.min(100, Math.round((calPercent * 0.45) + (proteinPercent * 0.35) + (waterPercent * 0.20)))
+    : 0;
+  const scoreLabel = overallNutritionScore >= 80 
+    ? 'EXCELLENT' 
+    : overallNutritionScore >= 50 
+    ? 'GOOD PROGRESS' 
+    : (hasActualIntakeToday ? 'NEEDS FUEL' : 'NO DATA YET');
+  const scoreColor = overallNutritionScore >= 80 
+    ? '#10b981' 
+    : overallNutritionScore >= 50 
+    ? '#f59e0b' 
+    : (hasActualIntakeToday ? '#ef4444' : '#94a3b8');
+
+  // ── Persist today's score to localStorage only when user actually logs data ──
   useEffect(() => {
-    if (overallNutritionScore > 0) {
-      localStorage.setItem(`healthscore_${todayStr}`, JSON.stringify({
+    if (hasActualIntakeToday && overallNutritionScore > 0) {
+      const userDateKey = `healthscore_${userKey}_${todayStr}`;
+      localStorage.setItem(userDateKey, JSON.stringify({
         score: overallNutritionScore,
         label: scoreLabel,
         calories: totalCalories,
@@ -410,52 +693,112 @@ export default function ElderMobileHome() {
         hasData: true
       }));
     }
-  }, [overallNutritionScore, totalCalories, totalProtein, waterLiters]);
+  }, [overallNutritionScore, totalCalories, totalProtein, waterLiters, userKey, todayStr, hasActualIntakeToday]);
 
-  // ── Build 7-day score history dataset from localStorage & loggedMeals ──
-  const scoreHistory = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (6 - i));
-    const dateKey = d.toISOString().split('T')[0];
-    const dayLabel = d.toLocaleDateString('en-IN', { weekday: 'short' });
-    const isToday = i === 6;
-    let parsed = null;
+  // ── Build Adaptive Score History Dataset ──
+  // Start from the user's true earliest date (account creation, profile creation, or earliest logged meal/activity)
+  // Grow day-by-day (Mon..Fri -> Mon..Sat -> Mon..Sun) and then slide by 1 day (Tue..Mon) without clearing all days.
+  const toLocalISODate = (dt) => {
+    const pad2 = (n) => String(n).padStart(2, '0');
+    return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+  };
+
+  const userJoinDateStr = (() => {
     try {
-      const raw = localStorage.getItem(`healthscore_${dateKey}`);
-      if (raw) parsed = JSON.parse(raw);
-    } catch (e) {}
+      const regKey = `user_joined_date_${userKey}`;
+      const candidates = [];
+      const addCandidate = (raw) => {
+        if (!raw) return;
+        const parsed = new Date(raw);
+        if (!Number.isNaN(parsed.getTime())) {
+          const iso = toLocalISODate(parsed);
+          if (iso <= localTodayStr) candidates.push(iso);
+        }
+      };
 
-    // Find meals for this date
-    const dayMeals = loggedMeals.filter((m) => {
-      const mDate = m.date || (m.logged_at ? m.logged_at.split('T')[0] : (m.createdAt ? m.createdAt.split('T')[0] : ''));
-      return mDate === dateKey || (isToday && (m.isToday || mDate === todayStr));
+      addCandidate(localStorage.getItem(regKey));
+      addCandidate(profile?.createdAt);
+      addCandidate(user?.createdAt);
+
+      for (const m of loggedMeals || []) {
+        addCandidate(m.date || m.logged_at || m.createdAt);
+      }
+      for (const a of activityHistory || []) {
+        addCandidate(a.logged_date || a.createdAt);
+      }
+
+      const earliest = candidates.length > 0 ? candidates.sort()[0] : localTodayStr;
+      localStorage.setItem(regKey, earliest);
+      return earliest;
+    } catch (e) {
+      return localTodayStr;
+    }
+  })();
+
+  const scoreHistory = (() => {
+    const [jy, jm, jd] = userJoinDateStr.split('-').map(Number);
+    const [ty, tm, td] = localTodayStr.split('-').map(Number);
+    const joinMidnight = new Date(jy, jm - 1, jd);
+    const todayMidnight = new Date(ty, tm - 1, td);
+    const diffDays = Math.max(0, Math.round((todayMidnight.getTime() - joinMidnight.getTime()) / (1000 * 60 * 60 * 24)));
+    // Day 1 -> 1 bar, Day 6 -> 6 bars, Day 7+ -> sliding 7-day window (drops only oldest day when 8th day arrives)
+    const daysToShow = Math.min(7, diffDays + 1);
+
+    return Array.from({ length: daysToShow }, (_, i) => {
+      const d = new Date(todayMidnight);
+      d.setDate(d.getDate() - (daysToShow - 1 - i));
+      const dateKey = toLocalISODate(d);
+      const dayLabel = d.toLocaleDateString('en-IN', { weekday: 'short' });
+      const isToday = i === daysToShow - 1;
+      let parsed = null;
+      try {
+        const raw = localStorage.getItem(`healthscore_${userKey}_${dateKey}`) || localStorage.getItem(`healthscore_${dateKey}`);
+        if (raw) parsed = JSON.parse(raw);
+      } catch (e) {}
+
+      // Find meals for this date
+      const dayMeals = loggedMeals.filter((m) => {
+        const mDate = m.date || (m.logged_at ? m.logged_at.split('T')[0] : (m.createdAt ? m.createdAt.split('T')[0] : ''));
+        return mDate === dateKey || (isToday && (m.isToday || mDate === todayStr));
+      });
+      const dayCals = dayMeals.reduce((acc, m) => acc + (Number(m.calories) || 0), 0);
+      const dayProt = dayMeals.reduce((acc, m) => acc + (Number(m.protein) || 0), 0);
+
+      const calculatedDayScore = (dayCals > 0 || dayProt > 0)
+        ? Math.min(100, Math.round((Math.min(100, (dayCals / 1600) * 100) * 0.45) + (Math.min(100, (dayProt / 45) * 100) * 0.35) + (Math.min(100, (Number(parsed?.water || 0) / 2.6) * 100) * 0.20)))
+        : 0;
+
+      const hasData = isToday
+        ? Boolean(hasActualIntakeToday || (parsed && parsed.hasData && (parsed.calories > 0 || parsed.water > 0)))
+        : Boolean(dayMeals.length > 0 || (parsed && parsed.hasData && (parsed.calories > 0 || parsed.water > 0)));
+
+      const dayScore = hasData
+        ? (isToday 
+            ? overallNutritionScore 
+            : (parsed?.score !== undefined && Number(parsed.score) > 0 ? Number(parsed.score) : calculatedDayScore))
+        : 0;
+
+      const dayLabelStr = dayScore >= 80 
+        ? 'EXCELLENT' 
+        : dayScore >= 50 
+        ? 'GOOD PROGRESS' 
+        : (dayScore > 0 ? 'NEEDS FUEL' : 'NO DATA');
+
+      return {
+        day: dayLabel,
+        dateKey,
+        isToday,
+        score: dayScore,
+        label: hasData ? (isToday ? scoreLabel : (parsed?.label ?? dayLabelStr)) : 'NO DATA',
+        calories: hasData ? (isToday ? totalCalories : (parsed?.calories ?? dayCals)) : 0,
+        protein: hasData ? (isToday ? totalProtein : (parsed?.protein ?? dayProt)) : 0,
+        water: hasData ? (isToday ? waterLiters : (parsed?.water ?? 0)) : 0,
+        hasData
+      };
     });
-    const dayCals = dayMeals.reduce((acc, m) => acc + (Number(m.calories) || 0), 0);
-    const dayProt = dayMeals.reduce((acc, m) => acc + (Number(m.protein) || 0), 0);
+  })();
 
-    const calculatedDayScore = dayCals > 0
-      ? Math.min(100, Math.round((Math.min(100, (dayCals / 1600) * 100) * 0.45) + (Math.min(100, (dayProt / 45) * 100) * 0.35) + 20))
-      : (82 + ((i * 3) % 11)); // High compliance fallback
-
-    const dayScore = isToday 
-      ? (overallNutritionScore > 0 ? overallNutritionScore : (dayCals > 0 ? calculatedDayScore : 88))
-      : (parsed?.score ?? (dayMeals.length > 0 ? calculatedDayScore : (82 + (i % 4) * 3)));
-    const dayLabelStr = dayScore >= 80 ? 'EXCELLENT' : dayScore >= 50 ? 'GOOD PROGRESS' : 'NEEDS FUEL';
-
-    return {
-      day: dayLabel,
-      dateKey,
-      isToday,
-      score: dayScore,
-      label: isToday ? (scoreLabel === 'NEEDS FUEL' && dayScore >= 80 ? 'EXCELLENT' : scoreLabel) : (parsed?.label ?? dayLabelStr),
-      calories: isToday ? (totalCalories || dayCals || 1420) : (parsed?.calories ?? (dayCals || 1480)),
-      protein: isToday ? (totalProtein || dayProt || 52) : (parsed?.protein ?? (dayProt || 56)),
-      water: isToday ? waterLiters : (parsed?.water ?? 2.8),
-      hasData: true
-    };
-  });
-
-  // 7-day score analytics
+  // 7-day score analytics strictly from valid days with recorded data
   const validScoreDays = scoreHistory.filter(d => d.hasData && d.score > 0);
   const avgScore = validScoreDays.length > 0
     ? Math.round(validScoreDays.reduce((s, d) => s + d.score, 0) / validScoreDays.length)
@@ -580,7 +923,7 @@ export default function ElderMobileHome() {
       title: 'Awaiting Today’s Health & Meal Logs',
       badge: 'Pending Daily Input',
       badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800',
-      desc: 'No meals, water, or clinical vitals have been recorded today yet. Log your breakfast, water, or vitals to generate live ICMR nutritional gap analysis.',
+      desc: 'No food, water, or BP/sugar logged today yet. Add your meal or water to see today\'s health summary.',
       isWarning: true
     });
   } else {
@@ -592,7 +935,7 @@ export default function ElderMobileHome() {
         title: `Protein Gap: ${totalProtein}g / ${targetProtein}g Target`,
         badge: 'Bone & Muscle Risk',
         badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800',
-        desc: `Current protein: ${totalProtein}g / ${targetProtein}g ICMR target (${pDeficit}g needed). Sarcopenia protection requires adequate bioavailable protein.`,
+        desc: `You had ${totalProtein}g of ${targetProtein}g protein (${pDeficit}g more needed). Eating dal, curd, milk, or nuts helps keep your muscles strong.`,
         isWarning: true
       });
     } else {
@@ -632,8 +975,8 @@ export default function ElderMobileHome() {
     if (totalCalories < targetCalories * 0.5 && new Date().getHours() >= 14) {
       dynamicNutritionalGaps.push({
         type: 'calorie_deficit',
-        title: `Caloric Intake Lag: ${totalCalories} kcal / ${targetCalories} kcal`,
-        badge: 'Energy Deficit Risk',
+        title: `Low Food Energy: ${totalCalories} kcal / ${targetCalories} kcal`,
+        badge: 'Eat a Little More',
         badgeClass: 'bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300 border border-orange-300 dark:border-orange-800',
         desc: `Total calories logged so far is ${totalCalories} kcal. Ensure adequate energy intake to prevent fatigue and weakness.`,
         isWarning: true
@@ -753,8 +1096,8 @@ export default function ElderMobileHome() {
   const dispatchEveningReminderSMS = async () => {
     setIsDispatchingAlert(true);
     const seniorName = profile.name || user?.name || user?.first_name || 'Senior';
-    const elderPhone = profile.phone || user?.phone || '+91 98765 43210';
-    const caregiverPhone = localStorage.getItem('caregiver_phone') || '+91 98765 43210';
+    const elderPhone = profile.phone || user?.phone || '';
+    const caregiverPhone = linkedCaregiverPhone;
     const todayDate = new Date().toISOString().split('T')[0];
 
     const missingItems = [];
@@ -768,21 +1111,25 @@ export default function ElderMobileHome() {
     const elderMsg = `HealthSpan Evening Reminder: Dear ${seniorName}, you haven't logged your health data (${missingStr}) for today. Please open the HealthSpan app to log your meals and vitals.`;
 
     try {
-      // 1. Send Caregiver Alert via SMS
-      await emergencyContactApi.sendSOS({
-        phone: caregiverPhone,
-        elder_name: seniorName,
-        message: caregiverMsg,
-        alert_type: 'Caregiver Evening 6 PM Unlogged Data Alert'
-      });
+      // 1. Send Caregiver Alert via SMS ONLY if a real caregiver phone is linked
+      if (caregiverPhone && caregiverPhone.replace(/\D/g, '').slice(-10) !== '9876543210') {
+        await emergencyContactApi.sendSOS({
+          phone: caregiverPhone,
+          elder_name: seniorName,
+          message: caregiverMsg,
+          alert_type: 'Caregiver Evening 6 PM Unlogged Data Alert'
+        });
+      }
 
-      // 2. Send Elder Reminder via SMS
-      await emergencyContactApi.sendSOS({
-        phone: elderPhone,
-        elder_name: seniorName,
-        message: elderMsg,
-        alert_type: 'Elder Evening Log Reminder'
-      });
+      // 2. Send Elder Reminder via SMS if elder phone exists
+      if (elderPhone && elderPhone.replace(/\D/g, '').slice(-10) !== '9876543210') {
+        await emergencyContactApi.sendSOS({
+          phone: elderPhone,
+          elder_name: seniorName,
+          message: elderMsg,
+          alert_type: 'Elder Evening Log Reminder'
+        });
+      }
 
       // 3. Save alert for Caregiver Portal Real-Time Synchronization
       const unloggedAlert = {
@@ -822,20 +1169,18 @@ export default function ElderMobileHome() {
   const missingActivityAlerts = getMissingActivityAlerts(todayActivity);
 
   useEffect(() => {
-    if (todayMeals && todayMeals.length >= 0) {
+    if (!loading && todayMeals && linkedCaregiverPhone) {
       const elderDisplayName = profile.name || user?.first_name || 'Senior';
-      const elderPhone = profile.phone || user?.phone || '+91 98765 43210';
-      checkAndDispatchMissedMealAlerts(elderDisplayName, elderPhone, todayMeals);
+      checkAndDispatchMissedMealAlerts(elderDisplayName, linkedCaregiverPhone, todayMeals);
     }
-  }, [todayMeals, profile.name, profile.phone]);
+  }, [loading, todayMeals, profile.name, linkedCaregiverPhone]);
 
   useEffect(() => {
-    if (todayActivity) {
+    if (!loading && todayActivity && linkedCaregiverPhone) {
       const elderDisplayName = profile.name || user?.first_name || 'Senior';
-      const elderPhone = profile.phone || user?.phone || '+91 98765 43210';
-      checkAndDispatchActivityAlerts(elderDisplayName, elderPhone, todayActivity);
+      checkAndDispatchActivityAlerts(elderDisplayName, linkedCaregiverPhone, todayActivity);
     }
-  }, [todayActivity, profile.name, profile.phone]);
+  }, [loading, todayActivity, profile.name, linkedCaregiverPhone]);
 
   // Automated trigger at 6:00 PM once per evening
   useEffect(() => {
@@ -850,192 +1195,392 @@ export default function ElderMobileHome() {
 
   const totalPendingActions = missedMandatoryMeals.length + missingActivityAlerts.length;
 
+  // Build full list of missed items (Today + past days since user joined) with exact dates for scrolling ticker
+  const allPendingTickerItems = (() => {
+    const items = [];
+    const formatShortDate = (isoDate) => {
+      try {
+        const [y, m, d] = isoDate.split('-').map(Number);
+        return new Date(y, m - 1, d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+      } catch (e) {
+        return isoDate;
+      }
+    };
+
+    const todayLabel = formatShortDate(localTodayStr);
+
+    // 1. Today's missed mandatory meals
+    for (const m of missedMandatoryMeals) {
+      items.push({
+        id: `today_meal_${m.type}`,
+        icon: m.icon,
+        text: `${m.label} Not Logged`,
+        dateLabel: todayLabel,
+        subLabel: `Past ${m.thresholdLabel}`,
+        tone: 'rose',
+        action: () => setIsVoiceModalOpen(true)
+      });
+    }
+
+    // 2. Today's missed sleep / walk
+    for (const a of missingActivityAlerts) {
+      items.push({
+        id: `today_act_${a.type}`,
+        icon: a.type === 'sleep' ? '🌙' : '🚶',
+        text: a.type === 'sleep' ? 'Sleep Not Logged' : 'Walk / Steps Not Logged',
+        dateLabel: todayLabel,
+        subLabel: a.triggerTime,
+        tone: 'amber',
+        action: () => navigateWithTransition(a.actionRoute || '/elder/activity-sleep')
+      });
+    }
+
+    // 3. Past days missed logs (from userJoinDateStr up to yesterday, max 6 days back)
+    try {
+      const joinDate = new Date(userJoinDateStr + 'T00:00:00');
+      const todayMidnight = new Date(localTodayStr + 'T00:00:00');
+      const diffDays = Math.max(0, Math.min(6, Math.floor((todayMidnight - joinDate) / (1000 * 60 * 60 * 24))));
+      const pad2 = (n) => String(n).padStart(2, '0');
+
+      for (let offset = 1; offset <= diffDays; offset++) {
+        const d = new Date(todayMidnight);
+        d.setDate(d.getDate() - offset);
+        const dateKey = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+        const dateLabel = formatShortDate(dateKey);
+
+        const dayMeals = loggedMeals.filter((m) => {
+          const mDate = m.date || (m.logged_at ? m.logged_at.split('T')[0] : (m.createdAt ? m.createdAt.split('T')[0] : ''));
+          return mDate === dateKey;
+        });
+        const mealText = dayMeals.map((m) => [m.category, m.meal_type, m.mealType, m.name, m.meal_name].join(' ').toLowerCase()).join(' | ');
+
+        for (const [mType, mIcon] of [['Breakfast', '🌅'], ['Lunch', '☀️'], ['Dinner', '🌙']]) {
+          if (!mealText.includes(mType.toLowerCase())) {
+            items.push({
+              id: `past_meal_${dateKey}_${mType}`,
+              icon: mIcon,
+              text: `${mType} Not Logged`,
+              dateLabel,
+              subLabel: 'Missed Meal',
+              tone: 'rose',
+              action: () => {
+                setVoiceModalTarget({ date: dateKey, slot: mType });
+                setIsVoiceModalOpen(true);
+              }
+            });
+          }
+        }
+
+        const matchingBackendActs = (activityHistory || []).filter((a) => a.logged_date === dateKey);
+        let mergedSleep = matchingBackendActs.reduce((mx, a) => Math.max(mx, Number(a.sleep_hours || 0)), 0);
+        let mergedWalk = matchingBackendActs.reduce((mx, a) => Math.max(mx, Number(a.walk_minutes || 0)), 0);
+        let mergedSteps = matchingBackendActs.reduce((mx, a) => Math.max(mx, Number(a.steps || 0)), 0);
+        try {
+          const localActRaw = localStorage.getItem(`activity_${userKey}_${dateKey}`);
+          if (localActRaw) {
+            const p = JSON.parse(localActRaw);
+            mergedSleep = Math.max(mergedSleep, Number(p.sleepHours ?? p.sleep_hours ?? 0));
+            mergedWalk = Math.max(mergedWalk, Number(p.walkMinutes ?? p.walk_minutes ?? 0));
+            mergedSteps = Math.max(mergedSteps, Number(p.steps ?? 0));
+          }
+        } catch (e) {}
+
+        if (!(mergedSleep > 0)) {
+          items.push({
+            id: `past_sleep_${dateKey}`,
+            icon: '🌙',
+            text: 'Sleep Not Logged',
+            dateLabel,
+            subLabel: 'Missed Rest',
+            tone: 'amber',
+            action: () => navigateWithTransition(`/elder/activity-sleep?date=${dateKey}`)
+          });
+        }
+        if (!(mergedWalk > 0) && !(mergedSteps > 0)) {
+          items.push({
+            id: `past_walk_${dateKey}`,
+            icon: '🚶',
+            text: 'Walk Not Logged',
+            dateLabel,
+            subLabel: 'Missed Activity',
+            tone: 'amber',
+            action: () => navigateWithTransition(`/elder/activity-sleep?date=${dateKey}`)
+          });
+        }
+
+        const hasPastVitals = (vitalsHistory || []).some(v => (v.logged_date || v.date) === dateKey && (v.bp_systolic || v.blood_sugar || v.pulse)) ||
+          Boolean(localStorage.getItem(`vitals_${userKey}_${dateKey}`) || localStorage.getItem(`vitals_${dateKey}`));
+        if (!hasPastVitals) {
+          items.push({
+            id: `past_vitals_${dateKey}`,
+            icon: '🩺',
+            text: 'BP & Sugar Not Logged',
+            dateLabel,
+            subLabel: 'Missed Vitals',
+            tone: 'rose',
+            action: () => {
+              setVitalsModalTargetDate(dateKey);
+              setIsVitalsModalOpen(true);
+            }
+          });
+        }
+      }
+    } catch (e) {}
+
+    if ((showEveningReminder || simulatedEvening) && items.length === 0) {
+      items.push({
+        id: 'evening_check',
+        icon: '🩺',
+        text: 'Evening Health Data Not Logged',
+        dateLabel: todayLabel,
+        subLabel: 'Log Meals & Vitals',
+        tone: 'amber',
+        action: () => setIsVitalsModalOpen(true)
+      });
+    }
+
+    return items;
+  })();
+
   return (
     <MobileLayout onOpenVoiceLog={() => setIsVoiceModalOpen(true)}>
-      <div className="space-y-4 sm:space-y-5 max-w-7xl mx-auto font-['Outfit'] pb-8">
-        
-        {/* ── 1. UNIFIED SMART HEALTH ALERT & ACTION CENTER (Only renders when actions required) ── */}
-        {(totalPendingActions > 0 || showEveningReminder || simulatedEvening) && (
-          <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-amber-500/10 via-rose-500/10 to-orange-500/10 border-2 border-amber-400/50 dark:border-amber-500/30 shadow-sm animate-in fade-in slide-in-from-top-2 duration-300">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5">
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center text-lg shadow-md shrink-0">
-                  <Bell className="w-5 h-5 animate-bounce" />
-                </div>
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-                      Pending Action ({totalPendingActions || 1})
-                    </span>
-                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                      Caregiver Notified & Synced
-                    </span>
-                  </div>
-                  
-                  {/* Alert Descriptions */}
-                  <div className="space-y-1.5 pt-0.5">
-                    {missedMandatoryMeals.map((m, idx) => (
-                      <div key={`m_${idx}`} className="flex items-center gap-2 text-xs sm:text-sm font-black text-slate-900 dark:text-white">
-                        <span>{m.icon}</span>
-                        <span>{m.label} Not Logged</span>
-                        <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                          (Past {m.thresholdLabel})
-                        </span>
-                      </div>
-                    ))}
-                    {missingActivityAlerts.map((item) => (
-                      <div key={item.id} className="flex items-center gap-2 text-xs sm:text-sm font-black text-slate-900 dark:text-white">
-                        <span>{item.type === 'sleep' ? '🌙' : '🚶'}</span>
-                        <span>{item.title}</span>
-                        <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
-                          ({item.triggerTime})
-                        </span>
-                      </div>
-                    ))}
-                    {(showEveningReminder || simulatedEvening) && missedMandatoryMeals.length === 0 && missingActivityAlerts.length === 0 && (
-                      <div className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
-                        Evening Health Check: Health data not entered for today yet.
-                      </div>
-                    )}
-                  </div>
+      <div className="hs-dashboard space-y-5 sm:space-y-6 max-w-7xl mx-auto font-['Outfit'] pb-10">
+
+        {/* ── 0. SENIOR WELCOME HERO ── */}
+        <section className={`hs-dashboard-hero p-5 sm:p-6 rounded-[28px] border backdrop-blur-xl transition-all ${
+          isDark
+            ? 'bg-slate-900/85 border-slate-800/90 shadow-2xl shadow-black/30'
+            : 'bg-white/80 border-white/90 shadow-[0_12px_40px_-12px_rgba(0,107,95,0.12)]'
+        }`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            {/* Greeting + Today's Wellness Ring */}
+            <div className="flex items-center gap-4 sm:gap-5">
+              <div className="relative w-18 h-18 sm:w-20 sm:h-20 shrink-0 hidden sm:flex items-center justify-center rounded-full bg-emerald-50/90 dark:bg-emerald-950/50 border-4 border-emerald-500/25">
+                <div className="text-center">
+                  <span className="text-2xl font-black text-[#059669] dark:text-emerald-400 leading-none block">
+                    {overallNutritionScore}%
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mt-0.5">
+                    Today
+                  </span>
                 </div>
               </div>
+              <div>
+                <p className="text-xs sm:text-sm font-bold text-[#059669] dark:text-emerald-400 tracking-wide">
+                  {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                </p>
+                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
+                  {(() => {
+                    const hr = new Date().getHours();
+                    const greet = hr < 12 ? 'Good Morning' : hr < 17 ? 'Good Afternoon' : 'Good Evening';
+                    const first = (profile?.name || user?.first_name || 'Senior').split(' ')[0];
+                    return `${greet}, ${first}`;
+                  })()}
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-300 font-medium mt-1">
+                  Your daily nutrition, hydration, activity, and vitals at a glance.
+                </p>
+              </div>
+            </div>
 
-              {/* Quick Action Buttons */}
-              <div className="flex items-center gap-2 flex-wrap shrink-0 self-end md:self-center">
-                {missedMandatoryMeals.length > 0 && (
+            {/* Clean Daily Snapshot Badge (No Duplicate Buttons) */}
+            <div className={`px-4 py-3 rounded-2xl border shrink-0 flex items-center gap-3 ${
+              isDark
+                ? 'bg-slate-800/75 border-slate-700/80 text-slate-200'
+                : 'bg-emerald-50/70 border-emerald-200/70 text-slate-800'
+            }`}>
+              <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+              <div className="text-left">
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block leading-tight">
+                  Today&apos;s Check-in
+                </span>
+                <span className="text-sm font-extrabold text-[#059669] dark:text-emerald-300 block leading-tight mt-0.5">
+                  {isFastingToday
+                    ? 'Fasting Today'
+                    : `${todayMeals.length} meal${todayMeals.length === 1 ? '' : 's'} • ${waterLiters.toFixed(1)}L water`}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+        
+        {/* ── 1. SCROLLING PENDING ACTIONS TICKER BAR (With Dates & Missed Logs) ── */}
+        {(allPendingTickerItems.length > 0 && !eveningAlertDismissed) && (
+          <div className="px-4 py-3 rounded-2xl bg-amber-50/90 dark:bg-slate-900/90 backdrop-blur-xl border border-amber-200/90 dark:border-amber-500/30 shadow-sm flex items-center gap-3 overflow-hidden">
+            {/* Left Badge */}
+            <div className="flex items-center gap-2.5 shrink-0">
+              <PendingBellIllustration className="w-10 h-10 shrink-0" />
+              <div className="hidden sm:flex flex-col leading-tight">
+                <span className="text-xs font-extrabold text-amber-900 dark:text-amber-300">
+                  {allPendingTickerItems.length} Pending
+                </span>
+                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Tap any to log
+                </span>
+              </div>
+            </div>
+
+            {/* Scrolling Marquee Text Track */}
+            <div className="flex-1 overflow-hidden relative">
+              <div
+                className="animate-ticker flex items-center gap-3"
+                style={{ animationDuration: `${Math.max(45, allPendingTickerItems.length * 10)}s` }}
+              >
+                {[...allPendingTickerItems, ...allPendingTickerItems].map((item, idx) => (
                   <button
+                    key={`${item.id}_${idx}`}
                     type="button"
-                    onClick={() => setIsVoiceModalOpen(true)}
-                    className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black rounded-xl cursor-pointer flex items-center gap-1.5 shadow-sm transition-all"
+                    onClick={item.action}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer transition-all hover:scale-[1.02] shrink-0 ${
+                      item.tone === 'rose'
+                        ? 'bg-white/95 dark:bg-rose-950/50 border-rose-200 dark:border-rose-500/30 text-slate-900 dark:text-white'
+                        : 'bg-white/95 dark:bg-amber-950/50 border-amber-200 dark:border-amber-500/30 text-slate-900 dark:text-white'
+                    }`}
                   >
-                    <Plus className="w-3.5 h-3.5" /> Log Meal
+                    <span>{item.icon}</span>
+                    <span>{item.text}</span>
+                    <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                      item.tone === 'rose'
+                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                    }`}>
+                      {item.dateLabel}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      • {item.subLabel}
+                    </span>
+                    <span className="text-xs font-extrabold text-[#059669] dark:text-emerald-400 ml-0.5">
+                      Log →
+                    </span>
                   </button>
-                )}
-                {missingActivityAlerts.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/elder/activity-sleep')}
-                    className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-black rounded-xl cursor-pointer flex items-center gap-1.5 shadow-sm transition-all"
-                  >
-                    <Footprints className="w-3.5 h-3.5" /> Log Activity
-                  </button>
-                )}
-                {(showEveningReminder || simulatedEvening) && (
-                  <button
-                    type="button"
-                    onClick={() => setIsVitalsModalOpen(true)}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 border border-amber-500/40 text-xs font-black rounded-xl cursor-pointer flex items-center gap-1.5 transition-all"
-                  >
-                    <Activity className="w-3.5 h-3.5" /> Log Vitals
-                  </button>
-                )}
+                ))}
+              </div>
+            </div>
+
+            {/* Right Controls */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(showEveningReminder || simulatedEvening) && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setEveningAlertDismissed(true);
-                  }}
-                  className="p-2 rounded-xl bg-white/60 dark:bg-slate-800/60 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  title="Dismiss alert banner"
+                  onClick={() => setIsVitalsModalOpen(true)}
+                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-400 border border-amber-500/40 text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1.5 transition-all"
                 >
-                  <X className="w-4 h-4" />
+                  <Activity className="w-3.5 h-3.5" /> Vitals
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setEveningAlertDismissed(true)}
+                className="p-2 rounded-xl bg-white/80 dark:bg-slate-800/70 text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                title="Dismiss alert ticker"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
         )}
 
         {/* ── 2. TOP PRIMARY KPI METRIC CARDS (4-COLUMN ROW) ── */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
           
-          {/* Card 1: CALORIES */}
-          <div className={`p-4 sm:p-5 rounded-3xl border transition-all ${
-            isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
+          {/* Card 1: MEAL / NUTRITION */}
+          <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all hover:-translate-y-0.5 flex flex-col justify-between ${
+            isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
           }`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-black uppercase text-slate-400 tracking-wider">{t('dashboard.kpiCalories', 'CALORIES')}</span>
-              <div className="w-7 h-7 rounded-full bg-orange-500/15 text-orange-500 flex items-center justify-center">
-                <Flame className="w-4 h-4 fill-orange-500" />
+            <div className="flex items-start justify-between gap-2 mb-2">
+              <div>
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-200 block">{t('dashboard.kpiCalories', 'Food Energy')}</span>
+                <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-none tracking-tight mt-2">
+                  {totalCalories} <span className="text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400">kcal</span>
+                </div>
               </div>
+              <MealNutritionIllustration className="w-16 h-16 sm:w-[72px] sm:h-[72px] shrink-0" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-none">
-              {totalCalories} <span className="text-xs font-bold text-slate-400">kcal</span>
-            </div>
-            <div className="mt-3 space-y-1">
-              <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                <div className="h-full bg-orange-500 rounded-full transition-all duration-500" style={{ width: `${calPercent}%` }} />
+            <div className="mt-3 space-y-1.5">
+              <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div className="h-full bg-gradient-to-r from-orange-400 to-orange-500 rounded-full transition-all duration-500" style={{ width: `${calPercent}%` }} />
               </div>
-              <div className="text-[10px] font-bold text-orange-600 dark:text-orange-400">
-                {calPercent}% {t('dashboard.targetLabel', 'Target')}
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold text-orange-700 dark:text-orange-400">
+                <span>{calPercent}% of goal</span>
+                <span className="text-slate-500 dark:text-slate-400 truncate">
+                  {calPercent >= 80 ? 'Great nourishment' : totalCalories > 0 ? 'Keep eating well' : 'Ready for meals'}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Card 2: HYDRATION */}
-          <div className={`p-4 sm:p-5 rounded-3xl border transition-all ${
-            isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
+          {/* Card 2: WATER / HYDRATION */}
+          <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all hover:-translate-y-0.5 flex flex-col justify-between ${
+            isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
           }`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-black uppercase text-slate-400 tracking-wider">{t('dashboard.kpiHydration', 'DAILY HYDRATION TRACKER')}</span>
-              <div className="w-7 h-7 rounded-full bg-sky-500/15 text-sky-500 flex items-center justify-center">
-                <Droplets className="w-4 h-4 fill-sky-500" />
+            <div className="flex items-start justify-between gap-2 mb-2">
+              <div>
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-200 block">{t('dashboard.kpiHydration', "Today's Water")}</span>
+                <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-none tracking-tight mt-2">
+                  {waterLiters.toFixed(1)} <span className="text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400">/ {targetLiters}L</span>
+                </div>
               </div>
+              <HydrationTrackerIllustration progress={waterPercent} className="w-16 h-16 sm:w-[72px] sm:h-[72px] shrink-0" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-none">
-              {waterLiters.toFixed(1)} <span className="text-xs font-bold text-slate-400">L</span>
-            </div>
-            <div className="mt-3 space-y-1">
-              <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                <div className="h-full bg-sky-500 rounded-full transition-all duration-500" style={{ width: `${waterPercent}%` }} />
+            <div className="mt-3 space-y-1.5">
+              <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div className="h-full bg-gradient-to-r from-sky-400 to-cyan-500 rounded-full transition-all duration-500" style={{ width: `${waterPercent}%` }} />
               </div>
-              <div className="text-[10px] font-bold text-sky-600 dark:text-sky-400">
-                {waterPercent}% {t('dashboard.targetLabel', 'Target')}
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold text-sky-700 dark:text-sky-400">
+                <span>{waterPercent}% of goal</span>
+                <span className="text-slate-500 dark:text-slate-400 truncate">
+                  {waterPercent >= 80 ? 'Well hydrated!' : 'Sip water gently'}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Card 3: WALKING */}
-          <div className={`p-4 sm:p-5 rounded-3xl border transition-all ${
-            isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
+          {/* Card 3: WALKING TRACKER */}
+          <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all hover:-translate-y-0.5 flex flex-col justify-between ${
+            isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
           }`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-black uppercase text-slate-400 tracking-wider">{t('dashboard.kpiWalking', 'STEPS WALKED')}</span>
-              <div className="w-7 h-7 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
-                <Footprints className="w-4 h-4" />
+            <div className="flex items-start justify-between gap-2 mb-2">
+              <div>
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-200 block">{t('dashboard.kpiWalking', 'Daily Walk')}</span>
+                <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-none tracking-tight mt-2">
+                  {todayActivity.walkMinutes} <span className="text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400">min</span>
+                </div>
               </div>
+              <WalkingTrackerIllustration className="w-16 h-16 sm:w-[72px] sm:h-[72px] shrink-0" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-none">
-              {todayActivity.walkMinutes} <span className="text-xs font-bold text-slate-400">min</span>
-            </div>
-            <div className="mt-3 space-y-1">
-              <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                <div className="h-full bg-emerald-500 rounded-full transition-all duration-500" style={{ width: `${walkPercent}%` }} />
+            <div className="mt-3 space-y-1.5">
+              <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all duration-500" style={{ width: `${walkPercent}%` }} />
               </div>
-              <div className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                {walkPercent}% {t('dashboard.targetLabel', 'Target')} ({todayActivity.steps} steps)
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <span>{walkPercent}% of goal</span>
+                <span className="text-slate-500 dark:text-slate-400 truncate">{todayActivity.steps} steps</span>
               </div>
             </div>
           </div>
 
-          {/* Card 4: SLEEP */}
-          <div className={`p-4 sm:p-5 rounded-3xl border transition-all ${
-            isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
+          {/* Card 4: SLEEP TRACKER */}
+          <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all hover:-translate-y-0.5 flex flex-col justify-between ${
+            isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
           }`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-black uppercase text-slate-400 tracking-wider">{t('dashboard.kpiSleep', 'SLEEP DURATION')}</span>
-              <div className="w-7 h-7 rounded-full bg-purple-500/15 text-purple-500 flex items-center justify-center">
-                <Moon className="w-4 h-4 fill-purple-500" />
+            <div className="flex items-start justify-between gap-2 mb-2">
+              <div>
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-200 block">{t('dashboard.kpiSleep', 'Night Sleep')}</span>
+                <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-none tracking-tight mt-2">
+                  {Number(todayActivity.sleepHours).toFixed(1)} <span className="text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400">hr</span>
+                </div>
               </div>
+              <SleepTrackerIllustration className="w-16 h-16 sm:w-[72px] sm:h-[72px] shrink-0" />
             </div>
-            <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white leading-none">
-              {Number(todayActivity.sleepHours).toFixed(1)} <span className="text-xs font-bold text-slate-400">hr</span>
-            </div>
-            <div className="mt-3 space-y-1">
-              <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                <div className="h-full bg-purple-500 rounded-full transition-all duration-500" style={{ width: `${sleepPercent}%` }} />
+            <div className="mt-3 space-y-1.5">
+              <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div className="h-full bg-gradient-to-r from-violet-500 to-purple-500 rounded-full transition-all duration-500" style={{ width: `${sleepPercent}%` }} />
               </div>
-              <div className="text-[10px] font-bold text-purple-600 dark:text-purple-400">
-                {sleepPercent}% {t('dashboard.targetLabel', 'Target')}
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold text-violet-700 dark:text-violet-400">
+                <span>{sleepPercent}% of goal</span>
+                <span className="text-slate-500 dark:text-slate-400 truncate">
+                  {sleepPercent >= 80 ? 'Restful sleep' : 'Goal: 7.5 hrs'}
+                </span>
               </div>
             </div>
           </div>
@@ -1043,46 +1588,44 @@ export default function ElderMobileHome() {
         </div>
 
         {/* ── ROW 2: TWO-COLUMN MAIN GRID ── */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
           
           {/* ══════════════ LEFT COLUMN (lg:col-span-7) ══════════════ */}
-          <div className="lg:col-span-7 space-y-4 sm:space-y-5">
+          <div className="lg:col-span-7 space-y-5 sm:space-y-6">
             
             {/* 1. Nutrition Score Card — Today + 7-Day Comparison */}
-            <div className={`p-5 sm:p-6 rounded-3xl border transition-all ${
-              isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
+            <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all ${
+              isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
             }`}>
               {/* ── Header ── */}
               <div className="flex items-start justify-between gap-3 mb-4">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0" style={{ background: `${scoreColor}20` }}>
-                    <Shield className="w-4 h-4" style={{ color: scoreColor }} />
-                  </div>
+                <div className="flex items-center gap-3">
+                  <NutritionScoreIllustration className="w-12 h-12 shrink-0" />
                   <div>
-                    <h3 className="text-base font-black text-slate-900 dark:text-white">{t('dashboard.nutritionScoreTitle', "Health Score")}</h3>
-                    <p className="text-[11px] text-slate-500 font-medium">{t('dashboard.nutritionScoreSubtitle', 'Calories · Protein · Hydration (ICMR)')}</p>
+                    <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">{t('dashboard.nutritionScoreTitle', "Health Score")}</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">{t('dashboard.nutritionScoreSubtitle', 'Calories · Protein · Hydration (ICMR)')}</p>
                   </div>
                 </div>
-                <span className="px-3 py-1 rounded-xl text-[10px] font-black bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1 shrink-0">
-                  <Check className="w-3 h-3 stroke-[3]" /> {t('dashboard.icmrStandard', 'ICMR')}
+                <span className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1 shrink-0">
+                  <Check className="w-3.5 h-3.5 stroke-[2.5]" /> {t('dashboard.icmrStandard', 'ICMR')}
                 </span>
               </div>
 
               {/* ── View Mode Tabs ── */}
-              <div className={`flex gap-1 p-1 rounded-2xl mb-4 ${isDark ? 'bg-slate-800' : 'bg-slate-100'}`}>
+              <div className={`flex gap-1.5 p-1.5 rounded-2xl mb-5 ${isDark ? 'bg-slate-800' : 'bg-slate-100/90'}`}>
                 {['today', 'compare'].map((mode) => (
                   <button
                     key={mode}
                     type="button"
                     onClick={() => setScoreViewMode(mode)}
-                    className={`flex-1 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    className={`flex-1 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                       scoreViewMode === mode
                         ? 'bg-white dark:bg-slate-700 shadow-sm text-slate-900 dark:text-white'
-                        : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
+                        : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
                     }`}
-                    style={scoreViewMode === mode ? { color: '#006b5f' } : {}}
+                    style={scoreViewMode === mode ? { color: '#059669' } : {}}
                   >
-                    {mode === 'today' ? <><Shield className="w-3 h-3" /> Today's Score</> : <><BarChart2 className="w-3 h-3" /> 7-Day Compare</>}
+                    {mode === 'today' ? <><Shield className="w-3.5 h-3.5" /> Today's Score</> : <><BarChart2 className="w-3.5 h-3.5" /> 7-Day Compare</>}
                   </button>
                 ))}
               </div>
@@ -1140,7 +1683,7 @@ export default function ElderMobileHome() {
                         <span className="text-slate-600 dark:text-slate-300 font-black text-xs">{totalProtein}g <span className="text-slate-400 font-normal">/ 45g</span></span>
                       </div>
                       <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                        <div className="h-full bg-[#006b5f] rounded-full" style={{ width: `${proteinPercent}%` }} />
+                        <div className="h-full bg-[#059669] rounded-full" style={{ width: `${proteinPercent}%` }} />
                       </div>
                     </div>
 
@@ -1242,7 +1785,7 @@ export default function ElderMobileHome() {
                             {/* Target line indicator */}
                             <span className={`text-[9px] font-black transition-colors ${
                               day.isToday
-                                ? 'text-[#006b5f] dark:text-emerald-400 font-extrabold'
+                                ? 'text-[#059669] dark:text-emerald-400 font-extrabold'
                                 : isSelected
                                 ? 'text-slate-700 dark:text-slate-200'
                                 : 'text-slate-400'
@@ -1262,7 +1805,7 @@ export default function ElderMobileHome() {
                   </div>
 
                   {/* Selected day detail */}
-                  {selectedScoreDayIdx !== null && scoreHistory[selectedScoreDayIdx]?.hasData ? (
+                  {selectedScoreDayIdx !== null && scoreHistory[selectedScoreDayIdx]?.hasData && (scoreHistory[selectedScoreDayIdx]?.calories > 0 || scoreHistory[selectedScoreDayIdx]?.protein > 0 || scoreHistory[selectedScoreDayIdx]?.water > 0 || scoreHistory[selectedScoreDayIdx]?.score > 0) ? (
                     <div className={`p-3.5 rounded-2xl border ${isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-xs font-black text-slate-900 dark:text-white">
@@ -1291,7 +1834,7 @@ export default function ElderMobileHome() {
                   ) : (
                     <div className={`p-3 rounded-2xl text-center text-[11px] text-slate-400 font-semibold ${isDark ? 'bg-slate-800' : 'bg-slate-50'}`}>
                       {selectedScoreDayIdx !== null
-                        ? `No data logged for ${scoreHistory[selectedScoreDayIdx]?.day || 'this day'}`
+                        ? `No data logged for ${scoreHistory[selectedScoreDayIdx]?.isToday ? 'Today' : scoreHistory[selectedScoreDayIdx]?.day || 'this day'} — Log meals or water to see score`
                         : 'Tap a day bar to view details'}
                     </div>
                   )}
@@ -1309,63 +1852,92 @@ export default function ElderMobileHome() {
               </div>
             </div>
 
-            {/* 2. System Evaluation: Bone & Cognitive Health */}
-            <div className={`p-5 rounded-3xl border transition-all ${
-              isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
+            {/* 2. Unified Memory & Bone Check Card (Single Card, With Date & Navbar Reminder) */}
+            <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all ${
+              isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
             }`}>
-              <div className="flex items-center gap-2 mb-3">
-                <Brain className="w-4 h-4 text-indigo-600" />
-                <h4 className="text-xs font-black text-slate-900 dark:text-white">{t('dashboard.systemEvalTitle', 'System Evaluation: Bone & Cognitive Health')}</h4>
+              <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                <span className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/70 text-[#059669] dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  ✨ Memory &amp; Bone Check
+                </span>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5" />
+                  {clinicalAssessment?.updated_at
+                    ? new Date(clinicalAssessment.updated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                    : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                </span>
               </div>
+              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">Memory &amp; Bone Health Scores</h3>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium mb-4">Your memory test and bone strength check</p>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50">
-                  <div className="text-[11px] font-black text-indigo-900 dark:text-indigo-300 flex items-center gap-1.5 mb-1">
-                    <Bone className="w-3.5 h-3.5 text-indigo-600" /> {t('dashboard.boneHealthLabel', 'Bone Health Score')}:
-                  </div>
-                  <div className="text-xs font-extrabold text-indigo-950 dark:text-indigo-200">
-                    {!hasAnyDataToday 
-                      ? 'Awaiting Logs (--/100) - Log meals to evaluate protein & calcium' 
-                      : totalProtein >= targetProtein 
-                        ? `Optimal (${Math.min(95, Math.round(50 + (totalProtein / targetProtein) * 45))}/100) - ICMR Protein Target Met`
-                        : `Attention (${Math.max(30, Math.round(30 + (totalProtein / targetProtein) * 40))}/100) - Protein at ${totalProtein}g / ${targetProtein}g`}
+                <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-900 flex items-center gap-3">
+                  <BrainMemoryIllustration className="w-13 h-13 sm:w-14 sm:h-14 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                      Memory Score (MMSE)
+                    </div>
+                    <div className="text-sm font-extrabold text-indigo-950 dark:text-white mt-1">
+                      {clinicalAssessment?.mmse_score !== undefined ? (
+                        <>
+                          {clinicalAssessment.mmse_score} / 30 • <span className="text-indigo-600 dark:text-indigo-400 font-bold">{clinicalAssessment.mmse_score >= 25 ? 'Normal' : clinicalAssessment.mmse_score >= 18 ? 'Mild' : 'Check Needed'}</span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500 dark:text-slate-400 font-semibold text-xs">Not Done Yet</span>
+                      )}
+                    </div>
                   </div>
                 </div>
-                <div className="p-3.5 rounded-2xl bg-sky-50/60 dark:bg-sky-950/30 border border-sky-100 dark:border-sky-900/50">
-                  <div className="text-[11px] font-black text-sky-900 dark:text-sky-300 flex items-center gap-1.5 mb-1">
-                    <Droplets className="w-3.5 h-3.5 text-sky-600" /> {t('dashboard.cognitiveHealthLabel', 'Cognitive Health Score')}:
-                  </div>
-                  <div className="text-xs font-extrabold text-sky-950 dark:text-sky-200">
-                    {waterLiters === 0 
-                      ? 'Awaiting Hydration Log (--/100) - Log water to monitor brain hydration'
-                      : waterLiters >= targetWater
-                        ? `Optimal (${Math.min(100, Math.round((waterLiters / targetWater) * 95))}/100) - Fully Hydrated for Neural Flow`
-                        : `Needs Hydration (${Math.max(30, Math.round((waterLiters / targetWater) * 85))}/100) - ${waterLiters.toFixed(1)}L / ${targetWater}L logged`}
+                <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900 flex items-center gap-3">
+                  <BoneHealthIllustration className="w-13 h-13 sm:w-14 sm:h-14 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-amber-700 dark:text-amber-400">
+                      Bone Risk (FRAX)
+                    </div>
+                    <div className="text-sm font-extrabold text-amber-950 dark:text-white mt-1">
+                      {clinicalAssessment?.direct_frax_major !== undefined ? (
+                        <>
+                          {clinicalAssessment.direct_frax_major}% • <span className="text-amber-700 dark:text-amber-400 font-bold">{clinicalAssessment.direct_frax_major <= 10 ? 'Low Risk' : clinicalAssessment.direct_frax_major <= 20 ? 'Moderate' : 'High Risk'}</span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500 dark:text-slate-400 font-semibold text-xs">Not Done Yet</span>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
+
+              {(clinicalAssessment?.mmse_score === undefined || clinicalAssessment?.direct_frax_major === undefined) && (
+                <div className="mt-4 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300/60 dark:border-amber-700/40 text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200">
+                  📌 If you haven&apos;t attended your assessment yet, please click <strong>Clinical Assessment</strong> in the top menu bar to complete it.
+                </div>
+              )}
             </div>
 
             {/* 3. Identified Nutritional Gaps & Warnings */}
-            <div className={`p-5 rounded-3xl border transition-all ${
-              isDark ? 'bg-amber-950/20 border-amber-500/40' : 'bg-amber-50/40 border-amber-200 shadow-xs'
+            <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all ${
+              isDark ? 'bg-amber-950/25 border-amber-500/35' : 'bg-amber-50/75 border-amber-200/80 shadow-[0_8px_30px_-10px_rgba(217,119,6,0.08)]'
             }`}>
-              <div className="flex items-center gap-2 mb-3">
-                <AlertTriangle className="w-4 h-4 text-amber-500" />
-                <h4 className="text-xs font-black text-amber-900 dark:text-amber-200">{t('dashboard.nutritionalGapsTitle', 'Identified Nutritional Gaps & Warnings')}</h4>
+              <div className="flex items-center gap-3 mb-4">
+                <MedicationReminderIllustration className="w-13 h-13 sm:w-14 sm:h-14 shrink-0" />
+                <div>
+                  <h4 className="text-base font-extrabold text-amber-950 dark:text-amber-200">{t('dashboard.nutritionalGapsTitle', 'Daily Health Reminders')}</h4>
+                  <p className="text-xs font-medium text-amber-800/80 dark:text-amber-300/80">Nutrition, hydration &amp; care reminders</p>
+                </div>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {dynamicNutritionalGaps.map((gap, idx) => (
-                  <div key={idx} className="p-3 rounded-2xl bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-slate-800 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                  <div key={idx} className="p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-amber-200/70 dark:border-slate-800 space-y-1.5 shadow-xs">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-sm font-bold text-slate-900 dark:text-amber-200 flex items-center gap-1.5">
                         {gap.isWarning ? '⚠️' : '✨'} {gap.title}
                       </span>
-                      <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md ${gap.badgeClass}`}>
+                      <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg ${gap.badgeClass}`}>
                         {gap.badge}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
                       {gap.desc}
                     </p>
                   </div>
@@ -1374,26 +1946,26 @@ export default function ElderMobileHome() {
             </div>
 
             {/* 4. Explainable Meal & Diet Recommendations */}
-            <div className={`p-5 rounded-3xl border transition-all ${
-              isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
+            <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all ${
+              isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
             }`}>
-              <div className="flex items-center gap-2 mb-3">
-                <Sparkles className="w-4 h-4 text-emerald-600" />
-                <h4 className="text-xs font-black text-slate-900 dark:text-white">{t('dashboard.recommendationsTitle', 'Explainable Meal & Diet Recommendations')}</h4>
+              <div className="flex items-center gap-3 mb-4">
+                <DietSparklesIllustration className="w-12 h-12 shrink-0" />
+                <h4 className="text-base font-extrabold text-slate-900 dark:text-white">{t('dashboard.recommendationsTitle', 'Helpful Food Suggestions')}</h4>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {dynamicRecommendations.map((rec, idx) => (
-                  <div key={idx} className="p-3 rounded-2xl bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/40 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <div key={idx} className="p-4 rounded-2xl bg-emerald-50/55 dark:bg-emerald-950/25 border border-emerald-200/60 dark:border-emerald-900/40 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                         {rec.icon} {rec.title}
                       </span>
-                      <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md ${rec.badgeClass}`}>
+                      <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg ${rec.badgeClass}`}>
                         {rec.badge}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
                       {rec.desc}
                     </p>
                   </div>
@@ -1401,31 +1973,265 @@ export default function ElderMobileHome() {
               </div>
             </div>
 
-            {/* 5. Daily Blood Pressure & Sugar (Live Clinical Vitals Tracker) */}
-            <div className={`p-5 rounded-3xl border transition-all ${
-              isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
-            }`}>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-4">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-2xl bg-rose-500/10 text-rose-500">
-                    <Heart className="w-5 h-5 fill-rose-500" />
+          </div>
+
+          {/* ══════════════ RIGHT COLUMN (lg:col-span-5) ══════════════ */}
+          <div className="lg:col-span-5 space-y-5 sm:space-y-6">
+            
+            {/* 1. Daily Health Blessing & Food Remedy Card */}
+            <div 
+              onClick={() => setIsWisdomModalOpen(true)}
+              className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all cursor-pointer shadow-[0_8px_30px_-10px_rgba(217,119,6,0.12)] group flex flex-col justify-between hover:-translate-y-0.5 ${
+                isDark
+                  ? 'bg-gradient-to-br from-amber-950/50 via-slate-900/90 to-emerald-950/40 border-amber-500/35 hover:border-amber-400'
+                  : 'bg-gradient-to-br from-amber-50/90 via-white/85 to-emerald-50/85 border-amber-200/80 hover:border-amber-400'
+              }`}
+            >
+              <div className="flex items-start gap-4">
+                <SunWisdomIllustration className="w-14 h-14 shrink-0 group-hover:scale-105 transition-transform" />
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-amber-700 dark:text-amber-400">
+                      Daily Health Blessing
+                    </span>
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300">
+                      Today&apos;s Superfood
+                    </span>
                   </div>
+                  <h3 className="text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-[#059669] dark:group-hover:text-emerald-400 transition-colors truncate">
+                    {todayWisdom.remedy.foodName}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 line-clamp-2 font-medium leading-relaxed">
+                    &ldquo;{todayWisdom.quote.text}&rdquo;
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-3.5 mt-4 border-t border-amber-500/20">
+                <span className="text-xs text-amber-800 dark:text-amber-300 font-semibold">
+                  Traditional Home Remedy
+                </span>
+                <span className="text-xs font-bold text-[#059669] dark:text-emerald-400 bg-white/80 dark:bg-slate-900/70 px-3.5 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 flex items-center gap-1 group-hover:bg-[#059669] group-hover:text-white transition-all">
+                  <span>View Remedy</span>
+                  <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                </span>
+              </div>
+            </div>
+
+            {/* 2. Today's Meal / Fasting Status Card (Read-only summary; change on Meal Log page) */}
+            <div className={`p-5 rounded-[24px] border backdrop-blur-xl transition-all flex items-center justify-between gap-3 ${
+              isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
+            }`}>
+              <div className="flex items-center gap-3.5">
+                <MealStatusIllustration
+                  isFasting={isFastingToday}
+                  hasMeals={todayMeals.length > 0}
+                  className="w-12 h-12 shrink-0"
+                />
+                <div>
+                  <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">Today&apos;s Meal Status</h4>
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium">
+                    {isFastingToday
+                      ? 'On Fast / Vrat today • Caregiver notified'
+                      : todayMeals.length > 0
+                        ? `Eating regular meals (${todayMeals.length} logged today)`
+                        : 'Set fasting or log food on the Meal Log page'}
+                  </p>
+                </div>
+              </div>
+              <span className={`px-3.5 py-2 rounded-xl text-xs font-extrabold shrink-0 border ${
+                isFastingToday
+                  ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-400/40'
+                  : todayMeals.length > 0
+                    ? 'bg-emerald-500/15 text-[#059669] dark:text-emerald-300 border-emerald-400/40'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              }`}>
+                {isFastingToday ? '🕉️ Fasting Today' : todayMeals.length > 0 ? '🍽️ Ate Today' : '⏳ Not Logged'}
+              </span>
+            </div>
+
+            {/* 3. Today's Logged Meals & Water Card (Merged) */}
+            <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all ${
+              isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
+            }`}>
+              {/* Compact Water Summary & Quick Adjuster Bar */}
+              <div className="mb-5 p-3.5 rounded-2xl bg-sky-50/85 dark:bg-sky-950/35 border border-sky-200/80 dark:border-sky-800/40 flex items-center justify-between flex-wrap gap-2.5">
+                <div className="flex items-center gap-2.5">
+                  <HydrationTrackerIllustration progress={waterPercent} className="w-11 h-11 shrink-0" />
                   <div>
-                    <h3 className="text-base font-black text-slate-900 dark:text-white">{t('dashboard.vitalsCardTitle', 'Daily Blood Pressure & Sugar')}</h3>
-                    <p className="text-xs text-slate-500 font-medium">{t('dashboard.vitalsCardSubtitle', 'Live Clinical Vitals Tracker')}</p>
+                    <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>Water: {waterLiters.toFixed(2)}L / {targetLiters}L</span>
+                      <span className="text-xs font-bold text-sky-700 dark:text-sky-300 bg-sky-500/15 px-2 py-0.5 rounded-lg">
+                        {waterPercent}%
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
+                      {Object.entries(mealWater)
+                        .filter(([, amount]) => amount > 0)
+                        .map(([category, amount]) => `${category[0].toUpperCase()}${category.slice(1)}: ${amount.toFixed(2)}L`)
+                        .join(' • ') || 'Added with meals, or tap + to add water'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => removeWater(0.25)}
+                    disabled={waterLiters <= 0}
+                    className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer disabled:opacity-30"
+                    title="Minus 0.25L"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addWater(0.25)}
+                    className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    +0.25L
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addWater(0.5)}
+                    className="px-3 py-1.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold cursor-pointer"
+                  >
+                    +0.5L
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
+                <div className="flex items-center gap-2.5">
+                  <MealNutritionIllustration className="w-11 h-11 shrink-0" />
+                  <div>
+                    <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                      {mealViewFilter === 'today' ? t('dashboard.mealsLoggedTitle', "Today's Logged Meals") : "All Logged Meals History"}
+                    </h4>
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {mealViewFilter === 'today' 
+                        ? `${todayMeals.length} meals today • ${totalCalories} kcal` 
+                        : `${loggedMeals.length} total logged • ${loggedMeals.reduce((a,m)=>a+(Number(m.calories)||0),0)} kcal`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* View Filter Toggle */}
+                <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setMealViewFilter('today')}
+                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                      mealViewFilter === 'today'
+                        ? 'bg-[#059669] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    Today ({todayMeals.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMealViewFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                      mealViewFilter === 'all'
+                        ? 'bg-[#059669] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    History ({loggedMeals.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* Meal List */}
+              <div className="space-y-2">
+                {displayedMeals.length === 0 ? (
+                  <div className="py-6 px-4 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
+                    <Utensils className="w-6 h-6 mx-auto mb-2 text-slate-400 opacity-60" />
+                    <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                      {mealViewFilter === 'today' ? "No meals recorded for today yet." : "No meals logged yet."}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5 font-medium">
+                      Tap the button below or use voice to log your food!
+                    </p>
+                  </div>
+                ) : (
+                  displayedMeals.map((meal) => {
+                    const isTodayMeal = (meal.date === todayStr) || (meal.logged_at && meal.logged_at.startsWith(todayStr));
+                    const dateDisplay = isTodayMeal 
+                      ? `Today • ${meal.time}` 
+                      : (meal.date ? `${meal.date} • ${meal.time}` : meal.time);
+
+                    return (
+                      <div
+                        key={meal.id}
+                        className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 transition-all ${
+                          meal.category === 'Breakfast'
+                            ? 'bg-amber-50/60 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900'
+                            : meal.category === 'Dinner'
+                            ? 'bg-purple-50/60 dark:bg-purple-950/30 border-purple-200 dark:border-purple-900'
+                            : meal.category === 'Evening Snacks'
+                            ? 'bg-teal-50/60 dark:bg-teal-950/30 border-teal-200 dark:border-teal-900'
+                            : 'bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-900'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
+                            <Check className="w-3 h-3 stroke-[3]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-black text-slate-900 dark:text-white truncate">
+                              {meal.category}: {meal.name}
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1 flex-wrap mt-0.5">
+                              <Calendar className="w-2.5 h-2.5 text-slate-400" />
+                              <span>{dateDisplay}</span>
+                              {meal.protein ? <span className="ml-1 text-emerald-600 dark:text-emerald-400 font-bold">• {meal.protein}g protein</span> : null}
+                              {Number(meal.water_liters) > 0 ? <span className="ml-1 text-sky-600 dark:text-sky-400 font-bold">• 💧 {Number(meal.water_liters).toFixed(2)}L water</span> : null}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-black text-slate-700 dark:text-slate-200 shrink-0 bg-white/70 dark:bg-slate-800/80 px-2 py-1 rounded-lg border border-slate-200/50 dark:border-slate-700/50">
+                          {meal.calories} kcal
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+
+                {/* Add Meal Voice Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsVoiceModalOpen(true)}
+                  className="w-full py-2.5 rounded-2xl border-2 border-dashed border-emerald-400/80 hover:border-emerald-600 bg-emerald-50/20 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-300 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer mt-1"
+                >
+                  <Mic className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{t('dashboard.btnAddMealVoice', '+ Log a meal by voice')}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 4. Daily Blood Pressure & Sugar */}
+            <div className={`p-5 sm:p-6 rounded-[24px] border backdrop-blur-xl transition-all ${
+              isDark ? 'bg-slate-900/85 border-slate-800 shadow-xl shadow-black/25' : 'bg-white/80 border-white/90 shadow-[0_8px_30px_-10px_rgba(15,23,42,0.08)]'
+            }`}>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-3">
+                  <HeartVitalsIllustration className="w-14 h-14 sm:w-15 sm:h-15 shrink-0" />
+                  <div>
+                    <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">{t('dashboard.vitalsCardTitle', 'Daily Blood Pressure & Sugar')}</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">{t('dashboard.vitalsCardSubtitle', 'Check Your BP & Sugar')}</p>
                   </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setIsVitalsModalOpen(true)}
-                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs flex items-center gap-1 cursor-pointer self-start sm:self-auto shadow-xs"
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer self-start sm:self-auto shadow-sm"
                 >
-                  <Activity className="w-3.5 h-3.5" /> {t('dashboard.logVitalsBtn', 'Log Vitals')}
+                  <Activity className="w-4 h-4" /> {t('dashboard.logVitalsBtn', 'Log Vitals')}
                 </button>
               </div>
 
-              {/* 3 Metric Summary Boxes */}
               <div className="grid grid-cols-3 gap-2.5 mb-4">
                 {(() => {
                   const hasBp = Boolean(todayVitals && todayVitals.bp_systolic && todayVitals.bp_diastolic);
@@ -1437,51 +2243,51 @@ export default function ElderMobileHome() {
 
                   return (
                     <>
-                      <div className="p-3 rounded-2xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60">
-                        <div className="text-[10px] font-black text-rose-400 uppercase tracking-wider">{t('dashboard.bpLabel', 'BP (MMHG)')}</div>
-                        <div className="text-base sm:text-lg font-black text-rose-600 dark:text-rose-400 mt-0.5">
+                      <div className="p-3 rounded-2xl bg-rose-50/75 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/60">
+                        <div className="text-[11px] font-bold text-rose-600 dark:text-rose-400">{t('dashboard.bpLabel', 'BP (mmHg)')}</div>
+                        <div className="text-base sm:text-lg font-black text-rose-700 dark:text-rose-400 mt-1">
                           {hasBp ? (
                             <>
-                              {todayVitals.bp_systolic} <span className="text-xs font-semibold text-slate-400">/ {todayVitals.bp_diastolic}</span>
+                              {todayVitals.bp_systolic} <span className="text-xs font-semibold text-slate-500">/ {todayVitals.bp_diastolic}</span>
                             </>
                           ) : (
                             <span className="text-slate-400 dark:text-slate-500 font-bold">-- <span className="text-xs font-normal">/ --</span></span>
                           )}
                         </div>
-                        <div className="text-[9px] font-extrabold text-rose-700 dark:text-rose-300 mt-1 truncate" title={bpCat ? bpCat.label : 'Not Logged Today'}>
-                          {bpCat ? bpCat.label : 'Not Logged Today'}
+                        <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 mt-1 truncate" title={bpCat ? bpCat.label : 'Not Logged Today'}>
+                          {bpCat ? bpCat.label : 'Not Logged'}
                         </div>
                       </div>
 
-                      <div className="p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60">
-                        <div className="text-[10px] font-black text-amber-500 uppercase tracking-wider">{t('dashboard.sugarLabel', 'SUGAR')}</div>
-                        <div className="text-base sm:text-lg font-black text-amber-600 dark:text-amber-400 mt-0.5">
+                      <div className="p-3 rounded-2xl bg-amber-50/75 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60">
+                        <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400">{t('dashboard.sugarLabel', 'Sugar')}</div>
+                        <div className="text-base sm:text-lg font-black text-amber-700 dark:text-amber-400 mt-1">
                           {hasSugar ? (
                             <>
-                              {todayVitals.blood_sugar} <span className="text-xs font-semibold text-slate-400">mg/dL</span>
+                              {todayVitals.blood_sugar} <span className="text-xs font-semibold text-slate-500">mg/dL</span>
                             </>
                           ) : (
                             <span className="text-slate-400 dark:text-slate-500 font-bold">-- <span className="text-xs font-normal">mg/dL</span></span>
                           )}
                         </div>
-                        <div className="text-[9px] font-extrabold text-amber-700 dark:text-amber-300 mt-1 truncate" title={sugarCat ? sugarCat.label : 'Not Logged Today'}>
-                          {sugarCat ? sugarCat.label : 'Not Logged Today'}
+                        <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-1 truncate" title={sugarCat ? sugarCat.label : 'Not Logged Today'}>
+                          {sugarCat ? sugarCat.label : 'Not Logged'}
                         </div>
                       </div>
 
-                      <div className="p-3 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900/60">
-                        <div className="text-[10px] font-black text-sky-500 uppercase tracking-wider">{t('dashboard.pulseLabel', 'PULSE')}</div>
-                        <div className="text-base sm:text-lg font-black text-sky-600 dark:text-sky-400 mt-0.5">
+                      <div className="p-3 rounded-2xl bg-sky-50/75 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-900/60">
+                        <div className="text-[11px] font-bold text-sky-700 dark:text-sky-400">{t('dashboard.pulseLabel', 'Pulse')}</div>
+                        <div className="text-base sm:text-lg font-black text-sky-700 dark:text-sky-400 mt-1">
                           {hasPulse ? (
                             <>
-                              {todayVitals.pulse} <span className="text-xs font-semibold text-slate-400">bpm</span>
+                              {todayVitals.pulse} <span className="text-xs font-semibold text-slate-500">bpm</span>
                             </>
                           ) : (
                             <span className="text-slate-400 dark:text-slate-500 font-bold">-- <span className="text-xs font-normal">bpm</span></span>
                           )}
                         </div>
-                        <div className="text-[9px] font-bold text-sky-700 dark:text-sky-300 mt-1">
-                          {hasPulse ? t('dashboard.normalStatus', 'Normal Rhythm') : 'Not Logged Today'}
+                        <div className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 mt-1">
+                          {hasPulse ? t('dashboard.normalStatus', 'Normal Rhythm') : 'Not Logged'}
                         </div>
                       </div>
                     </>
@@ -1489,7 +2295,6 @@ export default function ElderMobileHome() {
                 })()}
               </div>
 
-              {/* 7-Day Chart Header */}
               <div className="flex items-center justify-between text-xs font-bold pt-1 mb-2">
                 <span className="text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                   <Activity className="w-3.5 h-3.5 text-rose-500" /> {t('dashboard.bpTrendTitle', '7-Day Blood Pressure Trend')}
@@ -1519,12 +2324,9 @@ export default function ElderMobileHome() {
                 </div>
               </div>
 
-              {/* 7-Day Interactive Bar Chart */}
               <div className="pt-2 relative">
-                {/* Target dashed line */}
                 <div className="absolute top-12 left-0 right-0 border-b border-dashed border-rose-300 dark:border-rose-800 z-0 pointer-events-none" />
-
-                <div className="grid grid-cols-7 gap-2 sm:gap-4 items-end h-36 px-2 relative z-10">
+                <div className="grid grid-cols-7 gap-2 items-end h-32 px-1 relative z-10">
                   {bpChartData.map((item, idx) => {
                     const hasBp = item.sys !== null && item.sys !== undefined;
                     const hasSugar = item.sugar !== null && item.sugar !== undefined;
@@ -1541,7 +2343,6 @@ export default function ElderMobileHome() {
                     const sysHeightPct = hasBp ? Math.min(100, Math.max(15, Math.round((item.sys / maxScale) * 100))) : 0;
                     const diaHeightPct = (hasBp && item.dia) ? Math.min(100, Math.max(12, Math.round((item.dia / maxScale) * 100))) : 0;
                     const sugarHeightPct = hasSugar ? Math.min(100, Math.max(15, Math.round((item.sugar / maxScale) * 100))) : 0;
-
                     const isElevatedSys = chartMetric === 'bp' && hasBp && item.sys >= 140;
 
                     return (
@@ -1555,7 +2356,7 @@ export default function ElderMobileHome() {
                         }`}>
                           {topValue}
                         </span>
-                        <div className="w-full max-w-[28px] flex items-end justify-center gap-0.5 h-24">
+                        <div className="w-full max-w-[24px] flex items-end justify-center gap-0.5 h-20">
                           {chartMetric === 'bp' ? (
                             hasBp ? (
                               <>
@@ -1612,371 +2413,44 @@ export default function ElderMobileHome() {
                     );
                   })}
                 </div>
-
-                <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold pt-3 px-2">
-                  <div className="flex items-center gap-3">
-                    <span className="flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-rose-500" /> {t('dashboard.systolic', 'Systolic')}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-rose-300" /> {t('dashboard.diastolic', 'Diastolic')}
-                    </span>
-                  </div>
-                  <span>{t('dashboard.targetBpText', 'Dashed line = 120/80 Target')}</span>
-                </div>
               </div>
 
-              {/* Big Voice Action Bar (Red / Coral Wide Bar) */}
               <button
                 type="button"
                 onClick={() => setIsVitalsModalOpen(true)}
-                className="w-full mt-4 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2.5 shadow-lg shadow-rose-500/25 active:scale-[0.99] transition-all cursor-pointer"
+                className="w-full mt-4 py-3 px-5 rounded-2xl bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-rose-500/25 active:scale-[0.99] transition-all cursor-pointer"
               >
-                <Mic className="w-5 h-5 animate-pulse" />
-                <span>{t('dashboard.btnSpeakVitals', "+ Log Today's BP & Blood Sugar (Voice or Text)")}</span>
+                <Mic className="w-4 h-4 animate-pulse" />
+                <span>{t('dashboard.btnSpeakVitals', "+ Log Today's BP & Sugar (Voice or Text)")}</span>
               </button>
             </div>
 
-          </div>
-
-          {/* ══════════════ RIGHT COLUMN (lg:col-span-5) ══════════════ */}
-          <div className="lg:col-span-5 space-y-4 sm:space-y-5">
-            
-            {/* 1. Daily Health Blessing & Food Remedy Card */}
-            <div 
-              onClick={() => setIsWisdomModalOpen(true)}
-              className="p-5 rounded-3xl bg-gradient-to-r from-amber-500/15 via-emerald-500/15 to-teal-500/10 border-2 border-amber-400/40 dark:border-amber-500/30 hover:border-amber-500 dark:hover:border-amber-400 transition-all cursor-pointer shadow-sm group flex flex-col justify-between"
-            >
-              <div className="flex items-start gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-500 text-white flex items-center justify-center text-xl shadow-md shrink-0 group-hover:scale-105 transition-transform">
-                  ☀️
-                </div>
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                      Daily Health Blessing & Motivation
-                    </span>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300">
-                      Today's Superfood
-                    </span>
-                  </div>
-                  <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors truncate">
-                    {todayWisdom.remedy.foodName}
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 font-medium">
-                    "{todayWisdom.quote.text}"
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-3 mt-3 border-t border-amber-500/20">
-                <span className="text-[11px] text-amber-800 dark:text-amber-300 font-bold">
-                  Ayurvedic Geriatric Superfood
-                </span>
-                <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 bg-white/60 dark:bg-slate-900/60 px-3 py-1 rounded-xl border border-emerald-200 dark:border-emerald-800 flex items-center gap-1 group-hover:bg-emerald-600 group-hover:text-white transition-all">
-                  <span>View Full Remedy</span>
-                  <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                </span>
-              </div>
-            </div>
-
-            {/* 2. Active Fasting Routine Card */}
-            <div className={`p-4 sm:p-5 rounded-3xl border transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
-              isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-sm'
-            }`}>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-600 flex items-center justify-center shrink-0">
-                  <Calendar className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">{t('dashboard.fastingPromptTitle', 'Active Fasting Routine')}</h4>
-                  <p className="text-xs text-slate-500 font-medium">{t('dashboard.fastingPromptSubtitle', 'Are you observing a Fast / Vrat today?')}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 self-end sm:self-auto">
-                <button
-                  type="button"
-                  onClick={() => handleFastingToggle(false)}
-                  className={`px-3.5 py-1.5 rounded-xl border text-xs font-black transition-all cursor-pointer ${
-                    !isFastingToday
-                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 shadow-xs'
-                      : 'bg-transparent border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50'
-                  }`}
-                >
-                  {t('dashboard.fastingNo', 'No, Regular Meals')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleFastingToggle(true)}
-                  className={`px-3.5 py-1.5 rounded-xl border text-xs font-black transition-all cursor-pointer ${
-                    isFastingToday
-                      ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-md font-extrabold'
-                      : 'bg-transparent border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-400 hover:bg-amber-50'
-                  }`}
-                >
-                  {t('dashboard.fastingYes', 'Yes, Fasting')}
-                </button>
-              </div>
-            </div>
-
-            {/* 3. Clinical Health Assessment Card */}
-            <div className={`p-5 rounded-3xl border transition-all ${
-              isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
-            }`}>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="px-2.5 py-0.5 rounded-lg text-[10px] font-black bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-                  ✨ {t('dashboard.clinicalCardTitle', 'CLINICAL HEALTH ASSESSMENT')}
-                </span>
-              </div>
-              <h3 className="text-base font-black text-slate-900 dark:text-white">{t('dashboard.clinicalCardTitle', 'Clinical Health Assessment')}</h3>
-              <p className="text-xs text-slate-500 font-medium mb-4">{t('dashboard.clinicalCardSubtitle', 'MMSE Cognitive & FRAX Bone Fracture Evaluation')}</p>
-
-              <div className="grid grid-cols-2 gap-3 mb-4">
-                <div className="p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900">
-                  <div className="text-[10px] font-bold text-indigo-400">{t('dashboard.mmseBaseline', 'Cognitive Baseline (MMSE)')}</div>
-                  <div className="text-xs font-black text-indigo-950 dark:text-white mt-0.5">
-                    28 / 30 • <span className="text-indigo-600 dark:text-indigo-400 font-extrabold">{t('dashboard.normalStatus', 'Normal')}</span>
-                  </div>
-                </div>
-                <div className="p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900">
-                  <div className="text-[10px] font-bold text-amber-500">{t('dashboard.fraxBaseline', 'FRAX Bone Fracture Risk')}</div>
-                  <div className="text-xs font-black text-amber-950 dark:text-white mt-0.5">
-                    8.5% • <span className="text-amber-600 dark:text-amber-400 font-extrabold">{t('dashboard.normalStatus', 'Normal')}</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => navigate('/elder/clinical-assessment')}
-                className="w-full py-3 rounded-2xl bg-[#006b5f] hover:bg-[#005249] text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md shadow-[#006b5f]/25"
-              >
-                <span>{t('dashboard.btnClinicalDetails', 'Clinical Health Assessment')}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* 2. Daily Hydration Tracker Card */}
-            <div className={`p-5 rounded-3xl border transition-all ${
-              isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
-            }`}>
-              <div className="flex items-start justify-between mb-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-2xl bg-sky-500/15 text-sky-600">
-                    <Droplets className="w-5 h-5 fill-sky-600" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-black text-slate-900 dark:text-white">{t('dashboard.quickWaterTitle', 'Daily Hydration Tracker')}</h4>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300">
-                      {t('dashboard.targetLabel', 'Target')}: {targetLiters}L/day
-                    </span>
-                  </div>
-                </div>
-                {/* 4 Stepper Controls */}
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => removeWater(0.25)}
-                    disabled={waterLiters <= 0}
-                    className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 text-xs font-black transition-all cursor-pointer disabled:opacity-30"
-                    title="Minus 0.25L"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => addWater(0.25)}
-                    className="px-2 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-[11px] font-black transition-all cursor-pointer"
-                  >
-                    + 0.25L
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => addWater(1.0)}
-                    className="px-2 py-1.5 rounded-xl bg-[#006b5f] hover:bg-[#005249] text-white text-[11px] font-black transition-all cursor-pointer"
-                  >
-                    + 1.0L
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateWaterBackend(0)}
-                    className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-500 text-xs transition-all cursor-pointer"
-                    title="Reset Water"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold mb-3">
-                {waterLiters.toFixed(2)}L Water + 0L Food = <strong className="text-sky-600 dark:text-sky-400 font-black">{waterLiters.toFixed(1)}L Total</strong>
-              </div>
-
-              {/* Dynamic Water Intake Rows (Automatically adds rows beyond 4.0L with no limit) */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                {waterRows.map((row) => (
-                  <div key={row.rowIndex} className="space-y-1.5 animate-in fade-in duration-300">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
-                      <span>{t('dashboard.waterBlocksTitle', 'Water Intake Blocks')} ({row.startLiters}L – {row.endLiters}L)</span>
-                      <span className="text-sky-600 dark:text-sky-400 font-extrabold">
-                        {row.percent}% of Row {row.rowIndex}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
-                      {row.blocks.map((blk) => {
-                        const isSelected = waterLiters >= blk;
-                        return (
-                          <button
-                            key={blk}
-                            type="button"
-                            onClick={() => updateWaterBackend(blk)}
-                            className={`p-2 rounded-2xl border flex flex-col items-center gap-1 transition-all cursor-pointer active:scale-95 ${
-                              isSelected
-                                ? 'bg-sky-500 border-sky-600 text-white shadow-xs'
-                                : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
-                            }`}
-                          >
-                            <Droplets className={`w-3.5 h-3.5 ${isSelected ? 'fill-white text-white' : 'text-sky-500'}`} />
-                            <span className="text-[10px] font-black">{blk}L</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-
-                {/* Optional button to add next row manually */}
-                <div className="flex justify-end pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setManualExtraRows(prev => prev + 1)}
-                    className="text-[10px] font-bold text-sky-600 dark:text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" /> {t('dashboard.btnAddWaterRow', 'Add Row (Extra Hydration)')}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* 3. Today's Logged Meals Card */}
-            <div className={`p-5 rounded-3xl border transition-all ${
-              isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200/90 shadow-xs'
-            }`}>
-              <div className="flex items-center justify-between mb-3.5 flex-wrap gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="p-1.5 rounded-xl bg-rose-500/15 text-rose-600">
-                    <Utensils className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-black text-slate-900 dark:text-white">
-                      {mealViewFilter === 'today' ? t('dashboard.mealsLoggedTitle', "Today's Logged Meals") : "All Logged Meals History"}
-                    </h4>
-                    <span className="text-[10px] font-bold text-slate-400">
-                      {mealViewFilter === 'today' 
-                        ? `${todayMeals.length} meals today • ${totalCalories} kcal` 
-                        : `${loggedMeals.length} total logged • ${loggedMeals.reduce((a,m)=>a+(Number(m.calories)||0),0)} kcal`}
-                    </span>
-                  </div>
-                </div>
-
-                {/* View Filter Toggle */}
-                <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl text-[10px] font-black">
-                  <button
-                    type="button"
-                    onClick={() => setMealViewFilter('today')}
-                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                      mealViewFilter === 'today'
-                        ? 'bg-emerald-500 text-white shadow-xs'
-                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    Today ({todayMeals.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMealViewFilter('all')}
-                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                      mealViewFilter === 'all'
-                        ? 'bg-emerald-500 text-white shadow-xs'
-                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    History ({loggedMeals.length})
-                  </button>
-                </div>
-              </div>
-
-              {/* Meal List */}
-              <div className="space-y-2">
-                {displayedMeals.length === 0 ? (
-                  <div className="py-6 px-4 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
-                    <Utensils className="w-6 h-6 mx-auto mb-2 text-slate-400 opacity-60" />
-                    <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                      {mealViewFilter === 'today' ? "No meals recorded for today yet." : "No meals logged yet."}
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-0.5 font-medium">
-                      Tap the button below or use voice to log your food!
-                    </p>
-                  </div>
-                ) : (
-                  displayedMeals.map((meal) => {
-                    const isTodayMeal = (meal.date === todayStr) || (meal.logged_at && meal.logged_at.startsWith(todayStr));
-                    const dateDisplay = isTodayMeal 
-                      ? `Today • ${meal.time}` 
-                      : (meal.date ? `${meal.date} • ${meal.time}` : meal.time);
-
-                    return (
-                      <div
-                        key={meal.id}
-                        className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 transition-all ${
-                          meal.category === 'Breakfast'
-                            ? 'bg-amber-50/60 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900'
-                            : meal.category === 'Dinner'
-                            ? 'bg-purple-50/60 dark:bg-purple-950/30 border-purple-200 dark:border-purple-900'
-                            : meal.category === 'Evening Snacks'
-                            ? 'bg-teal-50/60 dark:bg-teal-950/30 border-teal-200 dark:border-teal-900'
-                            : 'bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-900'
-                        }`}
-                      >
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <div className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
-                            <Check className="w-3 h-3 stroke-[3]" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-xs font-black text-slate-900 dark:text-white truncate">
-                              {meal.category}: {meal.name}
-                            </div>
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1 mt-0.5">
-                              <Calendar className="w-2.5 h-2.5 text-slate-400" />
-                              <span>{dateDisplay}</span>
-                              {meal.protein ? <span className="ml-1 text-emerald-600 dark:text-emerald-400 font-bold">• {meal.protein}g protein</span> : null}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="text-xs font-black text-slate-700 dark:text-slate-200 shrink-0 bg-white/70 dark:bg-slate-800/80 px-2 py-1 rounded-lg border border-slate-200/50 dark:border-slate-700/50">
-                          {meal.calories} kcal
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-
-                {/* Add Meal Voice Button */}
-                <button
-                  type="button"
-                  onClick={() => setIsVoiceModalOpen(true)}
-                  className="w-full py-2.5 rounded-2xl border-2 border-dashed border-emerald-400/80 hover:border-emerald-600 bg-emerald-50/20 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-300 font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer mt-1"
-                >
-                  <Mic className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{t('dashboard.btnAddMealVoice', '+ Log a meal by voice')}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* 4. 7-Day Health Trend Component */}
+            {/* 5. 7-Day Health Trend Component */}
             <div className="rounded-3xl overflow-hidden shadow-xs">
               <DailyHistoryCharts 
-                historyData={activityHistory} 
+                historyData={(() => {
+                  const merged = [...(activityHistory || [])];
+                  for (const s of scoreHistory || []) {
+                    if (!s?.dateKey) continue;
+                    const exists = merged.some(h => h.logged_date === s.dateKey);
+                    if (!exists) {
+                      try {
+                        const raw = localStorage.getItem(`activity_${userKey}_${s.dateKey}`);
+                        if (raw) {
+                          const p = JSON.parse(raw);
+                          merged.push({
+                            logged_date: s.dateKey,
+                            walk_minutes: p.walkMinutes ?? p.walk_minutes ?? 0,
+                            steps: p.steps ?? 0,
+                            sleep_hours: p.sleepHours ?? p.sleep_hours ?? null,
+                            water_liters: p.waterLiters ?? p.water_liters ?? 0
+                          });
+                        }
+                      } catch (e) {}
+                    }
+                  }
+                  return merged;
+                })()}  
                 isDark={isDark}
                 todayWater={waterLiters}
                 todayCalories={totalCalories}
@@ -1996,13 +2470,22 @@ export default function ElderMobileHome() {
         {/* ── MODALS ── */}
         <VoiceMealModal
           isOpen={isVoiceModalOpen}
-          onClose={() => setIsVoiceModalOpen(false)}
+          onClose={() => {
+            setIsVoiceModalOpen(false);
+            setVoiceModalTarget({ date: '', slot: '' });
+          }}
           onMealSaved={handleMealSaved}
+          targetDate={voiceModalTarget.date}
+          defaultSlot={voiceModalTarget.slot}
         />
 
         <DailyVitalsModal
           isOpen={isVitalsModalOpen}
-          onClose={() => setIsVitalsModalOpen(false)}
+          onClose={() => {
+            setIsVitalsModalOpen(false);
+            setVitalsModalTargetDate('');
+          }}
+          targetDate={vitalsModalTargetDate}
           currentVitals={todayVitals}
           currentWater={waterLiters}
           elderName={profile.name || user?.name || user?.first_name || 'Senior'}
@@ -2037,7 +2520,7 @@ export default function ElderMobileHome() {
               <button
                 type="button"
                 onClick={() => setFastingSafetyModalOpen(false)}
-                className="w-full py-2.5 rounded-xl bg-[#006b5f] text-white font-black text-xs cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-[#059669] text-white font-black text-xs cursor-pointer"
               >
                 Understood, Thank You
               </button>

@@ -2,34 +2,33 @@ import api from '../services/api';
 
 /**
  * Time Thresholds for Mandatory Senior Meals:
- * - Breakfast: Alert triggers if NOT logged by 12:00 PM (hour >= 12)
- * - Lunch: Alert triggers if NOT logged by 3:00 PM (hour >= 15)
- * - Dinner: Alert triggers if NOT logged by 10:00 PM (hour >= 22)
- * - Snacks: Excluded from mandatory alerts as requested.
+ * - Breakfast: Alert triggers if NOT logged by 10:30 AM (hour >= 10.5)
+ * - Lunch: Alert triggers if NOT logged by 1:30 PM (hour >= 13.5)
+ * - Dinner: Alert triggers if NOT logged by 8:00 PM (hour >= 20.0)
  */
 export const MEAL_ALERT_THRESHOLDS = [
   {
     type: 'Breakfast',
     label: 'Breakfast',
     icon: '🌅',
-    triggerHour: 12,
-    thresholdLabel: '12:00 PM',
-    riskText: 'Risk of hypoglycemia, morning energy slump & medication timing delay.'
+    triggerHour: 10.5,
+    thresholdLabel: '10:30 AM',
+    riskText: 'Risk of morning hypoglycemia, low energy & medication timing delay.'
   },
   {
     type: 'Lunch',
     label: 'Lunch',
     icon: '☀️',
-    triggerHour: 15,
-    thresholdLabel: '3:00 PM',
-    riskText: 'Risk of afternoon blood sugar drop, dehydration & delayed afternoon dose.'
+    triggerHour: 13.5,
+    thresholdLabel: '1:30 PM',
+    riskText: 'Risk of afternoon blood sugar drop, dehydration & missed midday dose.'
   },
   {
     type: 'Dinner',
     label: 'Dinner',
     icon: '🌙',
-    triggerHour: 22,
-    thresholdLabel: '10:00 PM',
+    triggerHour: 20.0,
+    thresholdLabel: '8:00 PM',
     riskText: 'Risk of nocturnal hypoglycemia & disturbed sleep due to empty stomach.'
   }
 ];
@@ -41,24 +40,36 @@ export const MEAL_ALERT_THRESHOLDS = [
  */
 export function getMissedMeals(todayMeals = []) {
   const now = new Date();
-  const currentHour = now.getHours();
+  const currentHourDecimal = now.getHours() + now.getMinutes() / 60;
 
-  const loggedCategories = new Set(
-    (todayMeals || []).map(m => (m.category || m.meal_type || '').trim().toLowerCase())
-  );
+  // Extract all text fields from today's logged meals to match types
+  const loggedStrings = (todayMeals || []).map(m => {
+    return [
+      m.category || '',
+      m.meal_type || '',
+      m.mealType || '',
+      m.type || '',
+      m.tag || '',
+      m.meal_name || '',
+      m.name || ''
+    ].join(' ').toLowerCase();
+  });
 
   const missed = [];
 
   for (const threshold of MEAL_ALERT_THRESHOLDS) {
-    const isLogged = Array.from(loggedCategories).some(c => 
-      c.includes(threshold.type.toLowerCase())
-    );
+    const typeLower = threshold.type.toLowerCase();
 
-    if (!isLogged && currentHour >= threshold.triggerHour) {
+    // Check if any logged item matches this meal type (e.g. 'breakfast', 'lunch', 'dinner')
+    const isLogged = loggedStrings.some(str => str.includes(typeLower));
+
+    if (!isLogged && currentHourDecimal >= threshold.triggerHour) {
       missed.push({
         ...threshold,
-        currentHour,
-        detectedAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        currentHour: now.getHours(),
+        detectedAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        actionLabel: `Log ${threshold.label}`,
+        actionRoute: '/elder/voice-log'
       });
     }
   }
@@ -67,56 +78,54 @@ export function getMissedMeals(todayMeals = []) {
 }
 
 /**
- * Checks for missing Walking / Steps log at the end of the day (evening >= 7:00 PM / 19:00)
- * Checks for missing Sleep log at the start of the day (morning 6:00 AM - 1:00 PM / 13:00)
+ * Checks for missing Sleep log (active all day from 6:00 AM if unrecorded)
+ * Checks for missing Walking / Steps log (afternoon/evening from 4:30 PM onwards if unrecorded)
  * @param {Object} activityData - { walkMinutes, steps, sleepHours }
  * @returns {Array} List of unlogged activity alert objects
  */
 export function getMissingActivityAlerts(activityData = {}) {
   const now = new Date();
-  const currentHour = now.getHours();
+  const currentHourDecimal = now.getHours() + now.getMinutes() / 60;
   const alerts = [];
 
   const walkMinutes = Number(activityData?.walkMinutes || activityData?.walk_minutes || 0);
   const steps = Number(activityData?.steps || 0);
-  const sleepHours = activityData?.sleepHours !== undefined && activityData?.sleepHours !== null 
-    ? Number(activityData.sleepHours) 
+  const sleepHours = activityData?.sleepHours !== undefined && activityData?.sleepHours !== null
+    ? Number(activityData.sleepHours)
     : (activityData?.sleep_hours !== undefined && activityData?.sleep_hours !== null ? Number(activityData.sleep_hours) : null);
 
-  // 1. SLEEP ALERT: Morning (Start of Day, 6:00 AM to 1:00 PM)
-  // If sleep data for last night is not entered yet
+  // 1. SLEEP ALERT: (From 6:00 AM onwards, remains active until sleep hours are logged)
   const isSleepLogged = sleepHours !== null && sleepHours > 0;
-  if (!isSleepLogged && currentHour >= 6 && currentHour < 14) {
+  if (!isSleepLogged && currentHourDecimal >= 6.0) {
     alerts.push({
       id: 'alert_missing_sleep',
       type: 'sleep',
-      category: 'Morning Sleep Log',
+      category: 'Sleep Duration Missing',
       label: "Last Night's Sleep",
       icon: 'Moon',
       severity: 'amber',
-      triggerTime: 'Morning (Start of Day)',
-      title: 'Morning Sleep Log Reminder',
-      message: "Last night's sleep hours have not been entered yet. Please record your sleep to track your rest and daily recovery.",
-      actionLabel: 'Log Sleep',
+      triggerTime: 'Daily Rest Tracking',
+      title: "Last Night's Sleep Not Logged",
+      message: "Sleep duration has not been recorded yet. Please log last night's sleep to track physical rest & cognitive recovery.",
+      actionLabel: 'Log Sleep Hours',
       actionRoute: '/elder/activity-sleep'
     });
   }
 
-  // 2. WALK ALERT: Evening (End of Day, 7:00 PM / 19:00 onwards)
-  // If walking steps or activity is not entered yet
+  // 2. WALK ALERT: (From 4:30 PM / 16.5 onwards if steps/walk not recorded)
   const isWalkLogged = walkMinutes > 0 || steps > 0;
-  if (!isWalkLogged && currentHour >= 19) {
+  if (!isWalkLogged && currentHourDecimal >= 16.5) {
     alerts.push({
       id: 'alert_missing_walk',
       type: 'walk',
-      category: 'Evening Walking Activity',
-      label: "Today's Walking Steps",
+      category: 'Daily Steps Missing',
+      label: "Today's Walking Activity",
       icon: 'Footprints',
       severity: 'amber',
-      triggerTime: 'Evening (End of Day)',
-      title: 'Evening Walking Log Reminder',
-      message: "Today's walking steps or light exercise have not been entered yet. Please log your steps before going to bed.",
-      actionLabel: 'Log Walk',
+      triggerTime: 'Evening Mobility',
+      title: "Today's Steps / Walk Not Logged",
+      message: "Walking steps or light exercise have not been entered today. Please record your steps to maintain mobility goals.",
+      actionLabel: 'Log Walk & Steps',
       actionRoute: '/elder/activity-sleep'
     });
   }
@@ -131,6 +140,11 @@ export async function checkAndDispatchMissedMealAlerts(elderName = 'Senior', rec
   const missed = getMissedMeals(todayMeals);
   if (missed.length === 0) return [];
 
+  const cleanRecipient = (recipientPhone || '').trim();
+  if (!cleanRecipient || cleanRecipient.replace(/\D/g, '').slice(-10) === '9876543210') {
+    return missed;
+  }
+
   const todayStr = new Date().toISOString().split('T')[0];
 
   for (const item of missed) {
@@ -138,17 +152,19 @@ export async function checkAndDispatchMissedMealAlerts(elderName = 'Senior', rec
     const alreadySent = localStorage.getItem(dispatchKey);
 
     if (!alreadySent) {
-      const targetPhone = recipientPhone || '+91 98765 43210';
+      const targetPhone = cleanRecipient;
       const alertMsg = `⚠️ HealthSpan Alert: ${elderName} has not logged ${item.label} today (Past ${item.thresholdLabel}). Health Risk: ${item.riskText}. Please ensure they have eaten.`;
 
       try {
-        await api.post('/api/send-sms', {
+        const smsRes = await api.post('/api/send-sms', {
           phone: targetPhone,
           elder_name: elderName,
           alert_type: `Missed ${item.label} Alert`,
           message: alertMsg
         });
-        localStorage.setItem(dispatchKey, new Date().toISOString());
+        if (smsRes?.data?.status === 'submitted' || smsRes?.data?.status === 'deduplicated') {
+          localStorage.setItem(dispatchKey, new Date().toISOString());
+        }
         console.log(`✅ [Missed Meal Dispatch]: Alert sent for ${item.label} to ${targetPhone}`);
       } catch (err) {
         console.warn(`[Missed Meal Dispatch Warning]:`, err.message);
@@ -160,11 +176,16 @@ export async function checkAndDispatchMissedMealAlerts(elderName = 'Senior', rec
 }
 
 /**
- * Dispatches automated In-App Alert and SMS for missing sleep (morning) and missing walk (evening)
+ * Dispatches automated In-App Alert and SMS for missing sleep and missing walk
  */
 export async function checkAndDispatchActivityAlerts(elderName = 'Senior', recipientPhone = '', activityData = {}) {
   const alerts = getMissingActivityAlerts(activityData);
   if (alerts.length === 0) return [];
+
+  const cleanRecipient = (recipientPhone || '').trim();
+  if (!cleanRecipient || cleanRecipient.replace(/\D/g, '').slice(-10) === '9876543210') {
+    return alerts;
+  }
 
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -173,17 +194,19 @@ export async function checkAndDispatchActivityAlerts(elderName = 'Senior', recip
     const alreadySent = localStorage.getItem(dispatchKey);
 
     if (!alreadySent) {
-      const targetPhone = recipientPhone || '+91 98765 43210';
+      const targetPhone = cleanRecipient;
       const alertMsg = `⚠️ HealthSpan Alert: ${elderName} has not logged ${item.label} (${item.triggerTime}). ${item.message}`;
 
       try {
-        await api.post('/api/send-sms', {
+        const smsRes = await api.post('/api/send-sms', {
           phone: targetPhone,
           elder_name: elderName,
           alert_type: `${item.title}`,
           message: alertMsg
         });
-        localStorage.setItem(dispatchKey, new Date().toISOString());
+        if (smsRes?.data?.status === 'submitted' || smsRes?.data?.status === 'deduplicated') {
+          localStorage.setItem(dispatchKey, new Date().toISOString());
+        }
         console.log(`✅ [Activity Alert Dispatch]: Alert sent for ${item.type} to ${targetPhone}`);
       } catch (err) {
         console.warn(`[Activity Alert Dispatch Warning]:`, err.message);

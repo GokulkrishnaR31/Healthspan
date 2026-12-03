@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+﻿import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import MobileLayout from '../../components/MobileLayout';
 import VoiceMealModal from '../../components/VoiceMealModal';
@@ -109,7 +109,15 @@ export default function ElderDietPlan() {
 
       // 2. Fetch Adaptive Recommendations
       try {
-        const adaptRes = await dietPlanApi.getAdaptiveRecommendations({ email: userEmail, name: activeName });
+        const adaptRes = await dietPlanApi.getAdaptiveRecommendations({ 
+          email: userEmail, 
+          name: activeName,
+          cuisine: profile.regionalCuisine,
+          conditions: Array.isArray(profile.conditions) ? profile.conditions.join(',') : profile.conditions,
+          chewability: profile.chewability,
+          diet_type: profile.dietType,
+          fasting_routine: profile.fastingRoutine
+        });
         if (adaptRes?.data) setAdaptiveData(adaptRes.data);
       } catch (aErr) {
         console.warn('Adaptive API notice:', aErr.message);
@@ -251,7 +259,7 @@ export default function ElderDietPlan() {
           onClick={() => setActiveTab('adaptive')}
           className={`flex-1 py-3 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
             activeTab === 'adaptive'
-              ? 'bg-white dark:bg-slate-900 text-[#006b5f] dark:text-emerald-400 shadow-sm border border-slate-200/80 dark:border-slate-700'
+              ? 'bg-white dark:bg-slate-900 text-[#059669] dark:text-emerald-400 shadow-sm border border-slate-200/80 dark:border-slate-700'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
           }`}
         >
@@ -263,7 +271,7 @@ export default function ElderDietPlan() {
           onClick={() => setActiveTab('monthly')}
           className={`flex-1 py-3 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
             activeTab === 'monthly'
-              ? 'bg-white dark:bg-slate-900 text-[#006b5f] dark:text-emerald-400 shadow-sm border border-slate-200/80 dark:border-slate-700'
+              ? 'bg-white dark:bg-slate-900 text-[#059669] dark:text-emerald-400 shadow-sm border border-slate-200/80 dark:border-slate-700'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
           }`}
         >
@@ -275,7 +283,7 @@ export default function ElderDietPlan() {
           onClick={() => setActiveTab('guide')}
           className={`flex-1 py-3 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
             activeTab === 'guide'
-              ? 'bg-white dark:bg-slate-900 text-[#006b5f] dark:text-emerald-400 shadow-sm border border-slate-200/80 dark:border-slate-700'
+              ? 'bg-white dark:bg-slate-900 text-[#059669] dark:text-emerald-400 shadow-sm border border-slate-200/80 dark:border-slate-700'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
           }`}
         >
@@ -491,7 +499,7 @@ export default function ElderDietPlan() {
                       <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">{t.adherence}%</span>
                     </div>
                     <div className="w-full bg-slate-200 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
-                      <div className="h-full bg-[#006b5f] rounded-full" style={{ width: `${t.adherence}%` }} />
+                      <div className="h-full bg-[#059669] rounded-full" style={{ width: `${t.adherence}%` }} />
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
                       Prot: {t.proteinAvg}g • Calc: {t.calciumAvg}mg
@@ -580,25 +588,29 @@ export default function ElderDietPlan() {
       {/* ───────────────────────────────────────────────────────────── */}
       {activeTab === 'guide' && (
         <div className="space-y-4">
-          {[
+          {(adaptiveData?.dailyPlan && adaptiveData.dailyPlan.length > 0 ? adaptiveData.dailyPlan : [
             {
               slot: 'Breakfast',
               time: '8:00 AM - 8:30 AM',
-              title: profile.regionalCuisine.includes('South') ? 'Steamed Ragi / Oats Idli with Drumstick Sambar' : 'Vegetable Daliya Porridge with Sprouted Moong',
-              portion: '2-3 Soft Idlis + 1 cup Sambar',
+              title: profile.regionalCuisine?.includes('South') 
+                ? 'Steamed Ragi / Oats Idli with Drumstick Sambar' 
+                : 'Warm Vegetable Daliya Porridge with Sprouted Moong',
+              portion: profile.chewability?.includes('Pureed') ? '1 large bowl smooth porridge' : '2-3 Soft Idlis + 1 cup Sambar',
               calories: 290,
-              protein: '9g',
-              calcium: '180mg',
-              tag: 'Low Glycemic Index'
+              protein: '10g',
+              calcium: '190mg',
+              tag: profile.conditions?.some(c => /diabet/i.test(c)) ? 'Low Glycemic Index' : 'Heart-Healthy Start'
             },
             {
               slot: 'Mid-Day Lunch',
               time: '12:45 PM - 1:30 PM',
-              title: profile.regionalCuisine.includes('South') ? 'Brown Rice with Spinach Dal & Carrot Poriyal' : '2 Soft Whole Wheat Phulkas with Lauki Moong Dal & Curd',
-              portion: '1 cup Rice/2 Phulkas + 1 cup Dal + 1 cup Poriyal',
-              calories: 450,
-              protein: '16g',
-              calcium: '280mg',
+              title: profile.regionalCuisine?.includes('South') 
+                ? (/non-veg/i.test(profile.dietType) ? 'Soft Red Rice with Fish Curry (Rohu) & Keerai Kootu' : 'Brown Rice with Spinach Dal & Carrot Poriyal') 
+                : (/vegan/i.test(profile.dietType) ? '2 Soft Whole Wheat Phulkas with Lauki Moong Dal & Tofu Bhurji' : '2 Soft Whole Wheat Phulkas with Lauki Moong Dal & Paneer Bhurji'),
+              portion: '1 cup Grain + 1 cup Dal + 1 cup Cooked Veg',
+              calories: 460,
+              protein: '18g',
+              calcium: '290mg',
               tag: 'High Dietary Fiber'
             },
             {
@@ -607,25 +619,27 @@ export default function ElderDietPlan() {
               title: 'Roasted Flaxseed Makhana (Foxnuts) with Tender Coconut Water',
               portion: '1 small bowl Makhana + 1 glass Coconut Water',
               calories: 160,
-              protein: '5g',
-              calcium: '120mg',
-              tag: 'Bone Mineralizing'
+              protein: '6g',
+              calcium: '140mg',
+              tag: 'Bone Mineralizing & Hydrating'
             },
             {
               slot: 'Dinner',
               time: '7:30 PM - 8:15 PM',
-              title: 'Moong Dal Khichdi with Steamed Pumpkin Soup & Unsweetened Curd',
-              portion: '1 bowl Warm Khichdi + 1 bowl Soup',
+              title: profile.chewability?.includes('Pureed')
+                ? 'Smooth Moong Dal & Pumpkin Soup with Cumin'
+                : 'Moong Dal Khichdi with Steamed Lauki Subzi',
+              portion: '1 bowl Warm Khichdi + 1 bowl Subzi',
               calories: 340,
-              protein: '11g',
-              calcium: '210mg',
+              protein: '12g',
+              calcium: '220mg',
               tag: 'Gentle Digestion'
             }
-          ].map((meal, idx) => (
+          ]).map((meal, idx) => (
             <div key={idx} className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-black uppercase tracking-wider px-3 py-1 rounded-full bg-[#006b5f]/10 text-[#006b5f] dark:text-emerald-400">
+                  <span className="text-xs font-black uppercase tracking-wider px-3 py-1 rounded-full bg-[#059669]/10 text-[#059669] dark:text-emerald-400">
                     {meal.slot} • {meal.time}
                   </span>
                 </div>

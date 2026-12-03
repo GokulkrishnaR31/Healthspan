@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import MobileLayout from '../../components/MobileLayout';
 import VoiceMealModal from '../../components/VoiceMealModal';
+import { MealNutritionIllustration } from '../../components/animations/ElderHealthAnimations';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
@@ -41,7 +42,45 @@ export default function ElderVoiceLogPage() {
   const userName = (user?.email && /gkeditz/i.test(user.email)) || (user?.name && /gkeditz/i.test(user.name))
     ? 'Shanthi Palani'
     : (user?.first_name || user?.name || 'Senior');
-  const userStorageKey = `logged_meals_${(user?.email || user?.id || 'guest').toLowerCase()}`;
+  const userKey = (user?.email || user?.id || 'guest').toLowerCase();
+  const userStorageKey = `logged_meals_${userKey}`;
+
+  const [isFastingToday, setIsFastingToday] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`is_fasting_${userKey}_today`);
+      return saved !== null ? JSON.parse(saved) : false;
+    } catch (e) {
+      return false;
+    }
+  });
+
+  const handleFastingToggle = async (status) => {
+    setIsFastingToday(status);
+    localStorage.setItem(`is_fasting_${userKey}_today`, JSON.stringify(status));
+    window.dispatchEvent(new Event('healthspan:sync'));
+    if (status) {
+      try {
+        let targetPhone = '';
+        const savedTeam = JSON.parse(localStorage.getItem('attached_caregivers') || '[]');
+        if (Array.isArray(savedTeam)) {
+          targetPhone = savedTeam.find(c => c.phone && !c.phone.includes('98765 43210'))?.phone || '';
+        }
+        if (!targetPhone) {
+          const teamRes = await api.get('/api/elder/care-team').catch(() => null);
+          const team = teamRes?.data?.care_team || [];
+          targetPhone = team.find(c => c.phone && !c.phone.includes('98765 43210'))?.phone || '';
+        }
+        if (targetPhone) {
+          await api.post('/api/send-sms', {
+            phone: targetPhone,
+            elder_name: userName,
+            alert_type: 'Fasting Routine Alert',
+            message: `🕉️ HealthSpan Fasting Alert: ${userName} is observing a Fast / Vrat today. Please check their water intake and light fruits.`
+          }).catch(() => {});
+        }
+      } catch (e) {}
+    }
+  };
 
   // Helper for Date String formatting (YYYY-MM-DD)
   const getTodayKey = () => new Date().toISOString().split('T')[0];
@@ -59,17 +98,26 @@ export default function ElderVoiceLogPage() {
     let rawDate = m.logged_at || m.createdAt || m.timestamp || m.rawDate;
     let dateKey = m.date;
     
-    // If no explicit date was saved, try to derive from timestamp or default
+    // Only derive dateKey if a valid date/timestamp exists; NEVER default historical meals to today!
     if (!dateKey) {
       if (rawDate) {
         try {
-          dateKey = new Date(rawDate).toISOString().split('T')[0];
+          const d = new Date(rawDate);
+          if (!isNaN(d.getTime())) {
+            // Use local date string (YYYY-MM-DD)
+            const year = d.getFullYear();
+            const month = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            dateKey = `${year}-${month}-${day}`;
+          }
         } catch (e) {
-          dateKey = todayKey;
+          dateKey = null;
         }
-      } else {
-        dateKey = todayKey;
       }
+    }
+
+    if (!dateKey) {
+      dateKey = 'Past Record';
     }
 
     const isToday = dateKey === todayKey;
@@ -199,23 +247,41 @@ export default function ElderVoiceLogPage() {
     localStorage.setItem(userStorageKey, JSON.stringify([...formatted, ...existingLocal]));
   };
 
-  const handleDeleteItem = (idToDelete) => {
+  const handleDeleteItem = async (idToDelete) => {
+    const itemToDelete = logs.find(l => l.id === idToDelete);
     const updated = logs.filter(l => l.id !== idToDelete);
     setLogs(updated);
     const existingLocal = JSON.parse(localStorage.getItem(userStorageKey) || '[]');
     const updatedLocal = existingLocal.filter(l => l.id !== idToDelete);
     localStorage.setItem(userStorageKey, JSON.stringify(updatedLocal));
+    localStorage.setItem('logged_meals', JSON.stringify(updatedLocal));
+    try {
+      await api.delete('/api/meals', {
+        params: {
+          id: idToDelete,
+          meal_name: itemToDelete?.name || itemToDelete?.meal_name || '',
+          meal_type: itemToDelete?.category || itemToDelete?.meal_type || '',
+          date: itemToDelete?.date || (itemToDelete?.logged_at ? itemToDelete.logged_at.split('T')[0] : ''),
+          elder_name: userName
+        }
+      });
+    } catch (e) {
+      console.warn('Backend meal delete notice:', e);
+    }
+    window.dispatchEvent(new Event('healthspan:sync'));
   };
 
   const handleClearHistory = async () => {
     if (window.confirm('Are you sure you want to clear your meal history?')) {
       try {
         localStorage.removeItem(userStorageKey);
+        localStorage.removeItem('logged_meals');
         await api.delete(`/api/meals?elder_name=${encodeURIComponent(userName)}`);
         setLogs([]);
       } catch (e) {
         setLogs([]);
       }
+      window.dispatchEvent(new Event('healthspan:sync'));
     }
   };
 
@@ -262,16 +328,55 @@ export default function ElderVoiceLogPage() {
   return (
     <MobileLayout onOpenVoiceLog={() => setIsModalOpen(true)}>
       <div className="space-y-6 font-['Outfit']">
+        {/* Fasting Routine Prompt inside Meal Log Page */}
+        <div className="p-4 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-600 flex items-center justify-center shrink-0">
+              <Calendar className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-sm font-black text-slate-900 dark:text-white">Are you fasting today?</h4>
+              <p className="text-xs text-slate-500 font-medium">Let us know if you are on a Fast / Vrat today instead of regular meals</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={() => handleFastingToggle(false)}
+              className={`px-3.5 py-1.5 rounded-xl border text-xs font-black transition-all cursor-pointer ${
+                !isFastingToday
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 shadow-xs'
+                  : 'bg-transparent border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50'
+              }`}
+            >
+              No, Regular Meals
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFastingToggle(true)}
+              className={`px-3.5 py-1.5 rounded-xl border text-xs font-black transition-all cursor-pointer ${
+                isFastingToday
+                  ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-md font-extrabold'
+                  : 'bg-transparent border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-400 hover:bg-amber-50'
+              }`}
+            >
+              Yes, Fasting Today
+            </button>
+          </div>
+        </div>
         
         {/* ── Top Header Banner ── */}
         <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-md shadow-slate-900/5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
-              {t('log.title', 'Voice Meal & Food Logger')}
-            </h1>
-            <p className="text-xs text-slate-600 dark:text-slate-400 font-semibold mt-0.5">
-              Logged in as: <strong className="text-emerald-600 dark:text-emerald-400">{userName}</strong> • {t('log.subtitle', 'Speak in Tamil, Hindi, or English to log meals automatically')}
-            </p>
+          <div className="flex items-center gap-4">
+            <MealNutritionIllustration className="w-16 h-16 shrink-0 hidden sm:block" />
+            <div>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+                {t('log.title', 'Voice Meal & Food Logger')}
+              </h1>
+              <p className="text-xs text-slate-600 dark:text-slate-400 font-semibold mt-0.5">
+                Logged in as: <strong className="text-emerald-600 dark:text-emerald-400">{userName}</strong> • {t('log.subtitle', 'Speak in Tamil, Hindi, or English to log meals automatically')}
+              </p>
+            </div>
           </div>
           <button
             onClick={() => setIsModalOpen(true)}
